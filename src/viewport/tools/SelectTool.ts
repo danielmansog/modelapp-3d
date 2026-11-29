@@ -1,6 +1,11 @@
 import { InferenceResult } from '../../engine/types';
 import { add3, dot3, scale3, sub3 } from '../../engine/math';
 import {
+  addGroupToSelection,
+  expandSelectionToGroups,
+  removeGroupFromSelection,
+} from '../../engine/groups';
+import {
   ModelingTool,
   ToolContext,
   clearSelection,
@@ -9,6 +14,52 @@ import {
   pickFaceAtNDC,
   pickGuideNearScreen,
 } from './ToolContext';
+
+type PickableEntity = 'edge' | 'face' | 'guide' | 'dimension';
+
+function toggleEntitySelection(
+  ctx: ToolContext,
+  entity: PickableEntity,
+  id: string,
+  toggle: boolean
+): void {
+  const group = ctx.model.getGroupForEntity({
+    edgeId: entity === 'edge' ? id : undefined,
+    faceId: entity === 'face' ? id : undefined,
+    guideId: entity === 'guide' ? id : undefined,
+    dimensionId: entity === 'dimension' ? id : undefined,
+  });
+
+  if (group) {
+    const groupSelected = ctx.selection.groups?.has(group.id) ?? false;
+    if (toggle && groupSelected) {
+      removeGroupFromSelection(ctx.model, group.id, ctx.selection);
+    } else {
+      addGroupToSelection(ctx.model, group.id, ctx.selection);
+    }
+    return;
+  }
+
+  switch (entity) {
+    case 'edge':
+      if (toggle && ctx.selection.edges.has(id)) ctx.selection.edges.delete(id);
+      else ctx.selection.edges.add(id);
+      break;
+    case 'face':
+      if (toggle && ctx.selection.faces.has(id)) ctx.selection.faces.delete(id);
+      else ctx.selection.faces.add(id);
+      break;
+    case 'guide':
+      if (toggle && ctx.selection.guides.has(id)) ctx.selection.guides.delete(id);
+      else ctx.selection.guides.add(id);
+      break;
+    case 'dimension':
+      if (!ctx.selection.dimensions) ctx.selection.dimensions = new Set();
+      if (toggle && ctx.selection.dimensions.has(id)) ctx.selection.dimensions.delete(id);
+      else ctx.selection.dimensions.add(id);
+      break;
+  }
+}
 
 function segmentIntersectsBox(
   x1: number,
@@ -95,36 +146,19 @@ export class SelectTool implements ModelingTool {
       if (!additive) clearSelection(ctx.selection);
       const edgeId = pickEdgeNearScreen(ctx, curX, curY, ndcX, ndcY, 9);
       if (edgeId) {
-        if (e.shiftKey && ctx.selection.edges.has(edgeId)) {
-          ctx.selection.edges.delete(edgeId);
-        } else {
-          ctx.selection.edges.add(edgeId);
-        }
+        toggleEntitySelection(ctx, 'edge', edgeId, e.shiftKey);
       } else {
         const guideId = pickGuideNearScreen(ctx, curX, curY, ndcX, ndcY, 11);
         if (guideId) {
-          if (e.shiftKey && ctx.selection.guides.has(guideId)) {
-            ctx.selection.guides.delete(guideId);
-          } else {
-            ctx.selection.guides.add(guideId);
-          }
+          toggleEntitySelection(ctx, 'guide', guideId, e.shiftKey);
         } else {
           const dimId = pickDimensionNearScreen(ctx, curX, curY, ndcX, ndcY, 10);
           if (dimId) {
-            if (!ctx.selection.dimensions) ctx.selection.dimensions = new Set();
-            if (e.shiftKey && ctx.selection.dimensions.has(dimId)) {
-              ctx.selection.dimensions.delete(dimId);
-            } else {
-              ctx.selection.dimensions.add(dimId);
-            }
+            toggleEntitySelection(ctx, 'dimension', dimId, e.shiftKey);
           } else {
             const faceHit = pickFaceAtNDC(ctx, ndcX, ndcY);
             if (faceHit) {
-              if (e.shiftKey && ctx.selection.faces.has(faceHit.faceId)) {
-                ctx.selection.faces.delete(faceHit.faceId);
-              } else {
-                ctx.selection.faces.add(faceHit.faceId);
-              }
+              toggleEntitySelection(ctx, 'face', faceHit.faceId, e.shiftKey);
             }
           }
         }
@@ -215,6 +249,9 @@ export class SelectTool implements ModelingTool {
           ctx.selection.dimensions.add(dim.id);
         }
       }
+
+      // Un objeto se selecciona siempre completo, aunque el cuadro solo toque parte.
+      expandSelectionToGroups(ctx.model, ctx.selection);
     }
 
     ctx.callbacks.onSelectionChanged();
@@ -229,19 +266,29 @@ export class SelectTool implements ModelingTool {
     if (!e.shiftKey) clearSelection(ctx.selection);
     const faceHit = pickFaceAtNDC(ctx, ndcX, ndcY);
     if (faceHit) {
-      ctx.selection.faces.add(faceHit.faceId);
-      const face = ctx.model.faces.get(faceHit.faceId);
-      if (face) {
-        for (const eId of ctx.model.getFaceBoundingEdgeIds(face)) {
-          ctx.selection.edges.add(eId);
+      const group = ctx.model.getGroupForEntity({ faceId: faceHit.faceId });
+      if (group) {
+        addGroupToSelection(ctx.model, group.id, ctx.selection);
+      } else {
+        ctx.selection.faces.add(faceHit.faceId);
+        const face = ctx.model.faces.get(faceHit.faceId);
+        if (face) {
+          for (const eId of ctx.model.getFaceBoundingEdgeIds(face)) {
+            ctx.selection.edges.add(eId);
+          }
         }
       }
     } else {
       const edgeId = pickEdgeNearScreen(ctx, curX, curY, ndcX, ndcY, 9);
       if (edgeId) {
-        ctx.selection.edges.add(edgeId);
-        for (const f of ctx.model.getFacesForEdge(edgeId)) {
-          ctx.selection.faces.add(f.id);
+        const group = ctx.model.getGroupForEntity({ edgeId });
+        if (group) {
+          addGroupToSelection(ctx.model, group.id, ctx.selection);
+        } else {
+          ctx.selection.edges.add(edgeId);
+          for (const f of ctx.model.getFacesForEdge(edgeId)) {
+            ctx.selection.faces.add(f.id);
+          }
         }
       }
     }
@@ -258,11 +305,24 @@ export class SelectTool implements ModelingTool {
     const faceHit = edgeId ? null : pickFaceAtNDC(ctx, ndcX, ndcY);
     if (!edgeId && !faceHit) return;
 
+    if (!e.shiftKey) clearSelection(ctx.selection);
+
+    // Triple clic sobre un objeto selecciona el objeto completo, no solo su conectividad.
+    const clickedGroup = ctx.model.getGroupForEntity({
+      edgeId: edgeId || undefined,
+      faceId: faceHit?.faceId,
+    });
+    if (clickedGroup) {
+      addGroupToSelection(ctx.model, clickedGroup.id, ctx.selection);
+      ctx.callbacks.onSelectionChanged();
+      ctx.refreshSelectionView();
+      return;
+    }
+
     const conn = ctx.model.getConnectedGeometry({
       edgeId: edgeId || undefined,
       faceId: faceHit?.faceId,
     });
-    if (!e.shiftKey) clearSelection(ctx.selection);
     for (const eid of conn.edges) ctx.selection.edges.add(eid);
     for (const fid of conn.faces) ctx.selection.faces.add(fid);
     ctx.callbacks.onSelectionChanged();

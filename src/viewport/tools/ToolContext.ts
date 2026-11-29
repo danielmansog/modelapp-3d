@@ -11,8 +11,11 @@ import {
 } from '../../engine/types';
 import { ViewportManager, OverlayState } from '../ViewportManager';
 import { add3, closestRayToSegment, scale3 } from '../../engine/math';
+import { clearSelection } from '../../engine/groups';
 import { pickFaceAlongRay } from '../../engine/inference';
 import { ScreenPoint, VertexScreenCache } from '../../engine/screenCache';
+
+export { clearSelection };
 
 export interface MarqueeRect {
   x1: number;
@@ -204,13 +207,6 @@ export function pickFaceAtNDC(
   const hit = pickFaceAlongRay(ray.origin, ray.dir, ctx.model);
   if (!hit) return null;
   return { faceId: hit.faceId, point: hit.point, normal: hit.normal };
-}
-
-export function clearSelection(sel: SelectionState): void {
-  sel.edges.clear();
-  sel.faces.clear();
-  sel.guides.clear();
-  sel.dimensions?.clear();
 }
 
 export function createEmptyOverlay(): OverlayState {

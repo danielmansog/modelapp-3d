@@ -16,6 +16,7 @@ import {
 import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
 import { moveEntities, rotateEntities, scaleEntities } from '../../engine/transforms';
+import { addGroupToSelection } from '../../engine/groups';
 import { projectRayOntoLine } from '../../engine/inference';
 import {
   ModelingTool,
@@ -437,10 +438,15 @@ export class RotateTool implements ModelingTool {
     if (e.button !== 0) return;
     if (ctx.selection.edges.size === 0 && ctx.selection.faces.size === 0) {
       if (inf.faceId) {
-        ctx.selection.faces.add(inf.faceId);
-        const f = ctx.model.faces.get(inf.faceId);
-        if (f) {
-          for (const eid of ctx.model.getFaceBoundingEdgeIds(f)) ctx.selection.edges.add(eid);
+        const group = ctx.model.getGroupForEntity({ faceId: inf.faceId });
+        if (group) {
+          addGroupToSelection(ctx.model, group.id, ctx.selection);
+        } else {
+          ctx.selection.faces.add(inf.faceId);
+          const f = ctx.model.faces.get(inf.faceId);
+          if (f) {
+            for (const eid of ctx.model.getFaceBoundingEdgeIds(f)) ctx.selection.edges.add(eid);
+          }
         }
         ctx.callbacks.onSelectionChanged();
         ctx.refreshModelView();

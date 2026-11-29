@@ -68,9 +68,12 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
   exporters.ts       triangulateFace (earcut) + exportación OBJ / STL / GLB
-  importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep
+  importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep; cada importación se
+                     envuelve automáticamente en un objeto (grupo)
+  groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
+                     cuadro de selección y deducir objetos seleccionados
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer y orientation (*.test.ts)
+  __tests__/         kernel, chamfer, groups y orientation (*.test.ts)
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
                      previsualización, capa de selección; caché por fingerprint
@@ -99,10 +102,25 @@ src/styles/app.css   estilos globales
   afecte al render debe entrar en `computeSceneFingerprint`, o la vista no se refrescará.
 - `findEdgeBetween` y `getFacesForEdge` recorren todo el modelo (O(n)): en bucles grandes
   construir mapas locales.
-- Los grupos (`EntityGroup`) guardan ids de aristas/caras: al crear entidades derivadas de una
-  agrupada, añadirlas al grupo (`getGroupForEntity`).
+- Los grupos (`EntityGroup`) son los **objetos** de la interfaz: guardan ids de aristas/caras y
+  se manipulan como una unidad. Al crear entidades derivadas de una agrupada, añadirlas al grupo
+  (`getGroupForEntity`). `SelectionState.groups` debe mantenerse junto a los ids de sus miembros.
+- Pulsar, seleccionar con cuadro o hacer doble/triple clic sobre cualquier miembro de un objeto
+  selecciona el objeto completo (`groups.ts`); el inverso es explotarlo (`explodeGroup`), que
+  suelda de nuevo los vértices aislados.
 - Deshacer = snapshot completo (`serialize`) apilado en `App.tsx` cuando una herramienta llama a
   `callbacks.onModelMutated(true)`.
+
+## Objetos
+
+Los objetos son `EntityGroup` con semántica de unidad. Comandos:
+
+- **Crear objeto** (`Ctrl+G`, menú Edición, clic derecho o panel Información): agrupa la
+  selección actual. Si la selección incluye objetos completos, los fusiona en el nuevo.
+- **Explotar objeto** (`Ctrl+Shift+G`, mismos sitios): elimina el objeto, conserva su geometría y
+  la vuelve a soldar con el entorno; después deja todos sus elementos seleccionados.
+- **Importar** (Ctrl+I, menú Archivo o arrastrar y soltar): toda la geometría importada se crea
+  siempre como un objeto con el nombre del archivo, aunque el modelo ya tuviera geometría.
 
 ## Herramientas interactivas
 

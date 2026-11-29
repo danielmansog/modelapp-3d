@@ -12,7 +12,12 @@ export interface ContextMenuState {
 interface ContextMenuProps {
   menu: ContextMenuState | null;
   selectionCount: number;
+  canCreateObject: boolean;
+  canExplodeObject: boolean;
+  contextGroupId?: string;
   onClose: () => void;
+  onCreateObject: () => void;
+  onExplodeObject: (groupId?: string) => void;
   onDelete: () => void;
   onReverseFace: () => void;
   onSelectConnected: () => void;
@@ -26,7 +31,12 @@ interface ContextMenuProps {
 export const ContextMenu: React.FC<ContextMenuProps> = ({
   menu,
   selectionCount,
+  canCreateObject,
+  canExplodeObject,
+  contextGroupId,
   onClose,
+  onCreateObject,
+  onExplodeObject,
   onDelete,
   onReverseFace,
   onSelectConnected,
@@ -80,6 +90,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         <button type="button" onClick={() => { onSelectConnected(); onClose(); }}>
           Seleccionar todo lo conectado
         </button>
+      )}
+      {(canCreateObject || canExplodeObject || contextGroupId) && (
+        <>
+          {canCreateObject && (
+            <button type="button" onClick={() => { onCreateObject(); onClose(); }}>
+              Crear objeto con la selección
+            </button>
+          )}
+          {(canExplodeObject || contextGroupId) && (
+            <button type="button" onClick={() => { onExplodeObject(contextGroupId); onClose(); }}>
+              Explotar objeto
+            </button>
+          )}
+          <div className="menu-sep" />
+        </>
       )}
       {(selectionCount > 0 || menu.faceId || menu.edgeId || menu.guideId || menu.dimensionId) && (
         <>

@@ -8,6 +8,8 @@ interface TopMenuBarProps {
   dirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  canCreateObject: boolean;
+  canExplodeObject: boolean;
   isPerspective: boolean;
   styleState: ViewStyleState;
   onNew: () => void;
@@ -21,6 +23,8 @@ interface TopMenuBarProps {
   onRedo: () => void;
   onSelectAll: () => void;
   onDeleteSelected: () => void;
+  onCreateObject: () => void;
+  onExplodeObject: () => void;
   onReverseSelectedFaces: () => void;
   onToggleStyle: (patch: Partial<ViewStyleState>) => void;
   onSetFaceMode: (mode: FaceDisplayMode) => void;
@@ -37,6 +41,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   dirty,
   canUndo,
   canRedo,
+  canCreateObject,
+  canExplodeObject,
   isPerspective,
   styleState,
   onNew,
@@ -50,6 +56,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onRedo,
   onSelectAll,
   onDeleteSelected,
+  onCreateObject,
+  onExplodeObject,
   onReverseSelectedFaces,
   onToggleStyle,
   onSetFaceMode,
@@ -149,6 +157,22 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                 <button type="button" onClick={() => act(onDeleteSelected)}>
                   <span>Eliminar selección</span><kbd>Supr</kbd>
                 </button>
+                <div className="menu-sep" />
+                <button
+                  type="button"
+                  disabled={!canCreateObject}
+                  onClick={() => act(onCreateObject)}
+                >
+                  <span>Crear objeto</span><kbd>Ctrl+G</kbd>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canExplodeObject}
+                  onClick={() => act(onExplodeObject)}
+                >
+                  <span>Explotar objeto</span><kbd>Ctrl+Shift+G</kbd>
+                </button>
+                <div className="menu-sep" />
                 <button type="button" onClick={() => act(onReverseSelectedFaces)}>
                   <span>Invertir caras seleccionadas</span>
                 </button>

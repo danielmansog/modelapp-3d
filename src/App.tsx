@@ -12,6 +12,11 @@ import {
 import { deleteSelection } from './engine/transforms';
 import { exportGLBBase64, exportOBJ, exportSTL } from './engine/exporters';
 import { importObjectIntoModel } from './engine/importers';
+import {
+  addGroupToSelection,
+  clearSelection,
+  getSelectedGroupIds,
+} from './engine/groups';
 import { buildPresetModel, PresetId } from './engine/presets';
 import { ViewportManager } from './viewport/ViewportManager';
 import { ToolManager } from './viewport/tools/ToolManager';
@@ -207,10 +212,7 @@ export const App: React.FC = () => {
     redoStackRef.current.push(modelRef.current.serialize());
     modelRef.current.deserialize(prev);
     lastStableSnapRef.current = prev;
-    selectionRef.current.edges.clear();
-    selectionRef.current.faces.clear();
-    selectionRef.current.guides.clear();
-    selectionRef.current.dimensions?.clear();
+    clearSelection(selectionRef.current);
     viewportRef.current?.rebuildModel(modelRef.current, selectionRef.current, styleState);
     setRev((r) => r + 1);
   }, [styleState]);
@@ -221,20 +223,14 @@ export const App: React.FC = () => {
     undoStackRef.current.push(modelRef.current.serialize());
     modelRef.current.deserialize(next);
     lastStableSnapRef.current = next;
-    selectionRef.current.edges.clear();
-    selectionRef.current.faces.clear();
-    selectionRef.current.guides.clear();
-    selectionRef.current.dimensions?.clear();
+    clearSelection(selectionRef.current);
     viewportRef.current?.rebuildModel(modelRef.current, selectionRef.current, styleState);
     setRev((r) => r + 1);
   }, [styleState]);
 
   const startNewDocument = useCallback(() => {
     modelRef.current.clear();
-    selectionRef.current.edges.clear();
-    selectionRef.current.faces.clear();
-    selectionRef.current.guides.clear();
-    selectionRef.current.dimensions?.clear();
+    clearSelection(selectionRef.current);
     undoStackRef.current = [];
     redoStackRef.current = [];
     lastStableSnapRef.current = modelRef.current.serialize();
@@ -259,10 +255,7 @@ export const App: React.FC = () => {
     (id: PresetId) => {
       const built = buildPresetModel(id);
       modelRef.current.deserialize(built.serialize());
-      selectionRef.current.edges.clear();
-      selectionRef.current.faces.clear();
-      selectionRef.current.guides.clear();
-      selectionRef.current.dimensions?.clear();
+      clearSelection(selectionRef.current);
       undoStackRef.current = [];
       redoStackRef.current = [];
       lastStableSnapRef.current = modelRef.current.serialize();
@@ -284,10 +277,7 @@ export const App: React.FC = () => {
       const parsed = JSON.parse(res.content) as ModelSnapshot;
       modelRef.current.deserialize(parsed);
       setUnits(modelRef.current.units || 'm');
-      selectionRef.current.edges.clear();
-      selectionRef.current.faces.clear();
-      selectionRef.current.guides.clear();
-      selectionRef.current.dimensions?.clear();
+      clearSelection(selectionRef.current);
       undoStackRef.current = [];
       redoStackRef.current = [];
       lastStableSnapRef.current = modelRef.current.serialize();
@@ -416,19 +406,21 @@ export const App: React.FC = () => {
         const wasEmpty = modelRef.current.faces.size === 0 && modelRef.current.edges.size === 0;
         const res = await importObjectIntoModel(modelRef.current, { name, extension, content });
 
-        selectionRef.current.edges.clear();
-        selectionRef.current.faces.clear();
-        selectionRef.current.guides.clear();
-        selectionRef.current.dimensions?.clear();
-        for (const eId of res.edgeIds) selectionRef.current.edges.add(eId);
-        for (const fId of res.faceIds) selectionRef.current.faces.add(fId);
+        clearSelection(selectionRef.current);
+        if (res.groupId) {
+          addGroupToSelection(modelRef.current, res.groupId, selectionRef.current);
+        } else {
+          for (const eId of res.edgeIds) selectionRef.current.edges.add(eId);
+          for (const fId of res.faceIds) selectionRef.current.faces.add(fId);
+        }
 
         handleModelMutated(true);
         refreshView();
         if (wasEmpty && res.bbox) {
           viewportRef.current?.cameraController.zoomExtents(res.bbox);
         }
-        setStatusText(`Objeto importado: ${name} (${res.faceCount} caras)`);
+        const objectName = modelRef.current.groups.get(res.groupId || '')?.name || name;
+        setStatusText(`Objeto importado: ${objectName} (${res.faceCount} caras)`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Error al importar el archivo 3D.';
         setStatusText(`Error de importación: ${msg}`);
@@ -470,18 +462,103 @@ export const App: React.FC = () => {
       selectionRef.current.edges.size === 0 &&
       selectionRef.current.faces.size === 0 &&
       selectionRef.current.guides.size === 0 &&
-      (selectionRef.current.dimensions?.size ?? 0) === 0
+      (selectionRef.current.dimensions?.size ?? 0) === 0 &&
+      (selectionRef.current.groups?.size ?? 0) === 0
     ) {
       return;
     }
     deleteSelection(modelRef.current, selectionRef.current);
-    selectionRef.current.edges.clear();
-    selectionRef.current.faces.clear();
-    selectionRef.current.guides.clear();
-    selectionRef.current.dimensions?.clear();
+    clearSelection(selectionRef.current);
     handleModelMutated(true);
     refreshView();
   }, [handleModelMutated, refreshView]);
+
+  const handleCreateObject = useCallback(() => {
+    const selection = selectionRef.current;
+    const total =
+      selection.edges.size +
+      selection.faces.size +
+      selection.guides.size +
+      (selection.dimensions?.size ?? 0) +
+      (selection.groups?.size ?? 0);
+    if (total === 0) {
+      setStatusText('Selecciona elementos para crear un objeto.');
+      return;
+    }
+
+    const group = modelRef.current.createGroup(selection);
+    if (!group) {
+      setStatusText('No se pudo crear el objeto con la selección actual.');
+      return;
+    }
+
+    clearSelection(selection);
+    addGroupToSelection(modelRef.current, group.id, selection);
+    handleModelMutated(true);
+    refreshView();
+    setStatusText(
+      `Objeto creado: ${group.name} (${group.faceIds.length} caras, ${group.edgeIds.length} aristas)`
+    );
+  }, [handleModelMutated, refreshView]);
+
+  const handleExplodeObject = useCallback(
+    (onlyGroupId?: string) => {
+      const groupIds = onlyGroupId
+        ? new Set([onlyGroupId])
+        : getSelectedGroupIds(modelRef.current, selectionRef.current);
+      if (groupIds.size === 0) {
+        setStatusText('Selecciona un objeto para explotarlo.');
+        return;
+      }
+
+      const exploded = {
+        edges: [] as string[],
+        faces: [] as string[],
+        guides: [] as string[],
+        dimensions: [] as string[],
+      };
+      const explodedNames: string[] = [];
+      for (const groupId of groupIds) {
+        const group = modelRef.current.groups.get(groupId);
+        if (!group) continue;
+        explodedNames.push(group.name);
+        const res = modelRef.current.explodeGroup(groupId);
+        if (!res) continue;
+        exploded.edges.push(...res.edgeIds);
+        exploded.faces.push(...res.faceIds);
+        exploded.guides.push(...res.guideIds);
+        exploded.dimensions.push(...res.dimensionIds);
+      }
+
+      if (explodedNames.length === 0) {
+        setStatusText('No se pudo explotar el objeto seleccionado.');
+        return;
+      }
+
+      clearSelection(selectionRef.current);
+      for (const id of exploded.edges) {
+        if (modelRef.current.edges.has(id)) selectionRef.current.edges.add(id);
+      }
+      for (const id of exploded.faces) {
+        if (modelRef.current.faces.has(id)) selectionRef.current.faces.add(id);
+      }
+      for (const id of exploded.guides) {
+        if (modelRef.current.guides.has(id)) selectionRef.current.guides.add(id);
+      }
+      for (const id of exploded.dimensions) {
+        if (modelRef.current.dimensions.has(id)) selectionRef.current.dimensions!.add(id);
+      }
+
+      handleModelMutated(true);
+      refreshView();
+      setStatusText(
+        explodedNames.length === 1
+          ? `Objeto explotado: ${explodedNames[0]}`
+          : `Objetos explotados: ${explodedNames.join(', ')}`
+      );
+    },
+    [handleModelMutated, refreshView]
+  );
 
   const handleReverseSelectedFaces = useCallback(() => {
     if (selectionRef.current.faces.size === 0) return;
@@ -493,15 +570,13 @@ export const App: React.FC = () => {
   }, [handleModelMutated, refreshView]);
 
   const handleSelectAll = useCallback(() => {
-    selectionRef.current.edges.clear();
-    selectionRef.current.faces.clear();
-    selectionRef.current.guides.clear();
-    if (!selectionRef.current.dimensions) selectionRef.current.dimensions = new Set();
-    selectionRef.current.dimensions.clear();
+    clearSelection(selectionRef.current);
     for (const id of modelRef.current.edges.keys()) selectionRef.current.edges.add(id);
     for (const id of modelRef.current.faces.keys()) selectionRef.current.faces.add(id);
     for (const id of modelRef.current.guides.keys()) selectionRef.current.guides.add(id);
-    for (const id of modelRef.current.dimensions.keys()) selectionRef.current.dimensions.add(id);
+    for (const id of modelRef.current.dimensions.keys()) selectionRef.current.dimensions!.add(id);
+    if (!selectionRef.current.groups) selectionRef.current.groups = new Set();
+    for (const id of modelRef.current.groups.keys()) selectionRef.current.groups.add(id);
     refreshView();
   }, [refreshView]);
 
@@ -570,6 +645,12 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         handleImport();
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleExplodeObject();
+        else handleCreateObject();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !inInput) {
@@ -665,7 +746,9 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    handleCreateObject,
     handleDeleteSelected,
+    handleExplodeObject,
     handleImport,
     handleNew,
     handleOpen,
@@ -688,11 +771,39 @@ export const App: React.FC = () => {
       else if (actionId === 'undo') handleUndo();
       else if (actionId === 'redo') handleRedo();
       else if (actionId === 'importObject') handleImport();
+      else if (actionId === 'createObject') handleCreateObject();
+      else if (actionId === 'explodeObject') handleExplodeObject();
     },
-    [handleImport, handleRedo, handleUndo, handleUpdateStyle, handleZoomExtents, styleState.showGrid, styleState.showShadows, styleState.xray]
+    [
+      handleCreateObject,
+      handleExplodeObject,
+      handleImport,
+      handleRedo,
+      handleUndo,
+      handleUpdateStyle,
+      handleZoomExtents,
+      styleState.showGrid,
+      styleState.showShadows,
+      styleState.xray,
+    ]
   );
 
   void rev;
+
+  const selectedElementCount =
+    selectionRef.current.edges.size +
+    selectionRef.current.faces.size +
+    selectionRef.current.guides.size +
+    (selectionRef.current.dimensions?.size ?? 0);
+  const selectedGroupIds = getSelectedGroupIds(modelRef.current, selectionRef.current);
+  const contextGroupId = contextMenu
+    ? modelRef.current.getGroupForEntity({
+        edgeId: contextMenu.edgeId,
+        faceId: contextMenu.faceId,
+        guideId: contextMenu.guideId,
+        dimensionId: contextMenu.dimensionId,
+      })?.id
+    : undefined;
 
   return (
     <div className="app-shell">
@@ -701,6 +812,8 @@ export const App: React.FC = () => {
         dirty={dirty}
         canUndo={undoStackRef.current.length > 0}
         canRedo={redoStackRef.current.length > 0}
+        canCreateObject={selectedElementCount > 0}
+        canExplodeObject={selectedGroupIds.size > 0}
         isPerspective={isPerspective}
         styleState={styleState}
         onNew={handleNew}
@@ -714,6 +827,8 @@ export const App: React.FC = () => {
         onRedo={handleRedo}
         onSelectAll={handleSelectAll}
         onDeleteSelected={handleDeleteSelected}
+        onCreateObject={handleCreateObject}
+        onExplodeObject={() => handleExplodeObject()}
         onReverseSelectedFaces={handleReverseSelectedFaces}
         onToggleStyle={handleUpdateStyle}
         onSetFaceMode={(mode: FaceDisplayMode) => handleUpdateStyle({ faceMode: mode })}
@@ -800,6 +915,8 @@ export const App: React.FC = () => {
           onTogglePerspective={handleTogglePerspective}
           onZoomExtents={handleZoomExtents}
           onReverseSelectedFaces={handleReverseSelectedFaces}
+          onCreateObject={handleCreateObject}
+          onExplodeObject={() => handleExplodeObject()}
         />
 
         {tooltip && tooltip.label && (
@@ -861,22 +978,27 @@ export const App: React.FC = () => {
 
       <ContextMenu
         menu={contextMenu}
-        selectionCount={
-          selectionRef.current.edges.size +
-          selectionRef.current.faces.size +
-          selectionRef.current.guides.size +
-          (selectionRef.current.dimensions?.size ?? 0)
-        }
+        selectionCount={selectedElementCount}
+        canCreateObject={selectedElementCount > 0}
+        canExplodeObject={selectedGroupIds.size > 0}
+        contextGroupId={contextGroupId}
+        onCreateObject={handleCreateObject}
+        onExplodeObject={(groupId) => handleExplodeObject(groupId)}
         onClose={() => setContextMenu(null)}
         onDelete={() => {
           const sel = selectionRef.current;
           const totalSelected =
-            sel.edges.size + sel.faces.size + sel.guides.size + (sel.dimensions?.size ?? 0);
+            sel.edges.size +
+            sel.faces.size +
+            sel.guides.size +
+            (sel.dimensions?.size ?? 0) +
+            (sel.groups?.size ?? 0);
           const clickedInSelection =
             (contextMenu?.edgeId && sel.edges.has(contextMenu.edgeId)) ||
             (contextMenu?.faceId && sel.faces.has(contextMenu.faceId)) ||
             (contextMenu?.guideId && sel.guides.has(contextMenu.guideId)) ||
-            (contextMenu?.dimensionId && sel.dimensions?.has(contextMenu.dimensionId));
+            (contextMenu?.dimensionId && sel.dimensions?.has(contextMenu.dimensionId)) ||
+            (contextGroupId && selectedGroupIds.has(contextGroupId));
 
           if (
             totalSelected > 0 &&
@@ -914,15 +1036,17 @@ export const App: React.FC = () => {
           }
         }}
         onSelectConnected={() => {
-          const conn = modelRef.current.getConnectedGeometry({
-            faceId: contextMenu?.faceId,
-            edgeId: contextMenu?.edgeId,
-          });
-          selectionRef.current.edges.clear();
-          selectionRef.current.faces.clear();
-          selectionRef.current.guides.clear();
-          for (const id of conn.edges) selectionRef.current.edges.add(id);
-          for (const id of conn.faces) selectionRef.current.faces.add(id);
+          clearSelection(selectionRef.current);
+          if (contextGroupId) {
+            addGroupToSelection(modelRef.current, contextGroupId, selectionRef.current);
+          } else {
+            const conn = modelRef.current.getConnectedGeometry({
+              faceId: contextMenu?.faceId,
+              edgeId: contextMenu?.edgeId,
+            });
+            for (const id of conn.edges) selectionRef.current.edges.add(id);
+            for (const id of conn.faces) selectionRef.current.faces.add(id);
+          }
           refreshView();
         }}
         onPushPullFace={() => selectTool('pushpull')}

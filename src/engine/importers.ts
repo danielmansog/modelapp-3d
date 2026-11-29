@@ -16,10 +16,40 @@ export interface ImportResult {
   edgeIds: string[];
   faceCount: number;
   bbox: { min: Vec3; max: Vec3 } | null;
+  /** Objeto (grupo) creado automáticamente para la geometría importada. */
+  groupId: string | null;
 }
 
 /** Mesh formats: drop to ground and soften edges under 20° (SketchUp-like). */
 const MESH_IMPORT_OPTIONS = { placeOnGround: true, softenCoplanar: true, softenAngleDeg: 20 };
+
+/**
+ * Todo lo importado entra como un objeto: agrupa sus caras y aristas (con
+ * aislamiento de vértices si toca geometría existente) y usa el nombre del archivo.
+ */
+function wrapImportedAsObject(
+  model: BRepModel,
+  fileName: string,
+  res: { edgeIds: string[]; faceIds: string[]; bbox: { min: Vec3; max: Vec3 } | null }
+): ImportResult {
+  const name = fileName.replace(/\.[^.]+$/, '').trim() || 'Objeto importado';
+  const group = model.createGroup(
+    {
+      edges: new Set(res.edgeIds),
+      faces: new Set(res.faceIds),
+      guides: new Set(),
+      dimensions: new Set(),
+    },
+    name
+  );
+  return {
+    edgeIds: group ? [...group.edgeIds] : res.edgeIds,
+    faceIds: group ? [...group.faceIds] : res.faceIds,
+    faceCount: res.faceIds.length,
+    bbox: res.bbox,
+    groupId: group?.id ?? null,
+  };
+}
 
 type RawPoly = {
   points: Vec3[];
@@ -165,7 +195,7 @@ export async function importObjectIntoModel(
       throw new Error('El archivo OBJ no contiene caras válidas.');
     }
     const res = model.importRawFaces(polygons, MESH_IMPORT_OPTIONS);
-    return { ...res, faceCount: res.faceIds.length };
+    return wrapImportedAsObject(model, file.name, res);
   }
 
   if (ext === 'stl') {
@@ -177,7 +207,7 @@ export async function importObjectIntoModel(
       throw new Error('El archivo STL no contiene triángulos válidos.');
     }
     const res = model.importRawFaces(polygons, MESH_IMPORT_OPTIONS);
-    return { ...res, faceCount: res.faceIds.length };
+    return wrapImportedAsObject(model, file.name, res);
   }
 
   if (ext === 'glb' || ext === 'gltf') {
@@ -206,7 +236,7 @@ export async function importObjectIntoModel(
       throw new Error('El archivo glTF/GLB no contiene mallas 3D.');
     }
     const res = model.importRawFaces(polygons, MESH_IMPORT_OPTIONS);
-    return { ...res, faceCount: res.faceIds.length };
+    return wrapImportedAsObject(model, file.name, res);
   }
 
   if (ext === 'skm' || ext === 'json') {
@@ -245,7 +275,7 @@ export async function importObjectIntoModel(
       throw new Error('El archivo SKM/JSON no contiene caras válidas.');
     }
     const res = model.importRawFaces(polygons, { placeOnGround: false, softenCoplanar: false });
-    return { ...res, faceCount: res.faceIds.length };
+    return wrapImportedAsObject(model, file.name, res);
   }
 
   throw new Error(`Formato no compatible: .${ext}. Usa .obj, .stl, .glb, .gltf o .skm.`);

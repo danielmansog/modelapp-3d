@@ -1464,7 +1464,7 @@ export class BRepModel {
     const groupNum = this.groups.size + 1;
     const group: EntityGroup = {
       id: nextId('grp'),
-      name: (name && name.trim()) || `Grupo ${groupNum}`,
+      name: (name && name.trim()) || `Objeto ${groupNum}`,
       edgeIds: Array.from(edgeSet),
       faceIds: Array.from(faceSet),
       guideIds: Array.from(guideSet),

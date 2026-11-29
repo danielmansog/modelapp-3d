@@ -29,6 +29,8 @@ interface RightPanelsProps {
   onTogglePerspective: () => void;
   onZoomExtents: () => void;
   onReverseSelectedFaces: () => void;
+  onCreateObject: () => void;
+  onExplodeObject: () => void;
 }
 
 export const RightPanels: React.FC<RightPanelsProps> = ({
@@ -47,6 +49,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onTogglePerspective,
   onZoomExtents,
   onReverseSelectedFaces,
+  onCreateObject,
+  onExplodeObject,
 }) => {
   const [matCategory, setMatCategory] = useState<string>('Todos');
   const [customHex, setCustomHex] = useState('#3B82F6');
@@ -68,7 +72,29 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
     { k: 'Caras totales', v: String(model.faces.size) },
   ];
 
-  if (selection.faces.size === 1 && selection.edges.size === 0) {
+  const selectedGroupIds = Array.from(selection.groups || []).filter((id) =>
+    model.groups.has(id)
+  );
+  const hasSelectedGroups = selectedGroupIds.length > 0;
+  const hasAnySelection =
+    selection.faces.size > 0 ||
+    selection.edges.size > 0 ||
+    selection.guides.size > 0 ||
+    (selection.dimensions?.size ?? 0) > 0;
+
+  if (hasSelectedGroups) {
+    const groups = selectedGroupIds.map((id) => model.groups.get(id)!);
+    const groupFaces = groups.reduce((sum, g) => sum + g.faceIds.length, 0);
+    const groupEdges = groups.reduce((sum, g) => sum + g.edgeIds.length, 0);
+    infoTitle = groups.length === 1 ? 'Objeto (1)' : `Objetos (${groups.length})`;
+    infoDetails = [
+      ...(groups.length === 1
+        ? [{ k: 'Nombre', v: groups[0].name }]
+        : [{ k: 'Nombres', v: groups.map((g) => g.name).join(', ') }]),
+      { k: 'Caras', v: String(groupFaces) },
+      { k: 'Aristas', v: String(groupEdges) },
+    ];
+  } else if (selection.faces.size === 1 && selection.edges.size === 0) {
     const fId = Array.from(selection.faces)[0];
     const f = model.faces.get(fId);
     if (f) {
@@ -182,6 +208,16 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                     <strong>{row.v}</strong>
                   </div>
                 ))}
+                {hasAnySelection && (
+                  <button type="button" className="tray-btn" onClick={onCreateObject}>
+                    Crear objeto con la selección
+                  </button>
+                )}
+                {hasSelectedGroups && (
+                  <button type="button" className="tray-btn" onClick={onExplodeObject}>
+                    Explotar objeto
+                  </button>
+                )}
                 {selection.faces.size > 0 && (
                   <button type="button" className="tray-btn" onClick={onReverseSelectedFaces}>
                     Invertir caras seleccionadas
