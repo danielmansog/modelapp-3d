@@ -22,8 +22,8 @@ Todo cambio en el proyecto (código, configuración, tests, documentación, icon
 4. Incluye solo los archivos de ese cambio. Si hay cambios ajenos sin confirmar (de otra sesión
    o del usuario), no los mezcles: avisa y pregunta.
 5. No se confirman artefactos generados (`dist/`, `release/`, `node_modules/`) ni secretos.
-6. Trabaja en una rama de funcionalidad, no directamente en `main`. No hagas `push` ni fusiones
-   sin que se pida.
+6. Haz los commits directamente en `main` salvo que se indique lo contrario. No hagas `push` ni
+   fusiones sin que se pida.
 
 ## Comandos
 
