@@ -236,6 +236,29 @@ export function runInference(
     }
   }
 
+  // 5b. Guide lines lock just like edges (they usually lie over a face, so they must be
+  // checked before faces); the closer of edge and guide wins.
+  let bestGuide: { pt: Vec3; id: string; px: number } | null = null;
+  for (const g of model.guides.values()) {
+    const far = g.finiteEnd || add3(g.origin, scale3(g.dir, 800));
+    const start = g.finiteEnd ? g.origin : add3(g.origin, scale3(g.dir, -800));
+    const closest = closestRayToSegment(ray.origin, ray.dir, start, far);
+    const px = screenDist(closest.segPoint);
+    if (px <= SNAP_RADIUS_PX * 0.85 && (!bestGuide || px < bestGuide.px)) {
+      bestGuide = { pt: closest.segPoint, id: g.id, px };
+    }
+  }
+
+  if (bestGuide && (!bestEdgeHit || bestGuide.px < bestEdgeHit.px)) {
+    return {
+      point: bestGuide.pt,
+      type: 'guide',
+      label: 'En la línea guía',
+      color: '#525252',
+      entityId: bestGuide.id,
+    };
+  }
+
   if (bestEdgeHit) {
     return {
       point: bestEdgeHit.pt,
@@ -261,27 +284,6 @@ export function runInference(
       color: '#2563EB',
       faceId: faceHit.faceId,
       normal: faceHit.normal,
-    };
-  }
-
-  // 7. Check Guide lines
-  let bestGuide: { pt: Vec3; id: string; px: number } | null = null;
-  for (const g of model.guides.values()) {
-    const far = g.finiteEnd || add3(g.origin, scale3(g.dir, 800));
-    const start = g.finiteEnd ? g.origin : add3(g.origin, scale3(g.dir, -800));
-    const closest = closestRayToSegment(ray.origin, ray.dir, start, far);
-    const px = screenDist(closest.segPoint);
-    if (px <= SNAP_RADIUS_PX * 0.8 && (!bestGuide || px < bestGuide.px)) {
-      bestGuide = { pt: closest.segPoint, id: g.id, px };
-    }
-  }
-  if (bestGuide) {
-    return {
-      point: bestGuide.pt,
-      type: 'guide',
-      label: 'En la línea guía',
-      color: '#525252',
-      entityId: bestGuide.id,
     };
   }
 

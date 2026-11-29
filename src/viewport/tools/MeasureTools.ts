@@ -18,7 +18,7 @@ export class TapeTool implements ModelingTool {
   id = 'tape' as const;
   name = 'Medir';
   defaultStatus =
-    'Haz clic en una arista o eje para trazar una guía paralela infinita, o en dos puntos para medir. Escribe distancia + Enter.';
+    'Haz clic en una arista, eje o línea guía para trazar una guía paralela infinita, o en dos puntos para medir. Escribe distancia + Enter.';
   vcbLabel = 'Distancia';
 
   private startPt: Vec3 | null = null;
@@ -111,9 +111,11 @@ export class TapeTool implements ModelingTool {
         this.parallelDir = normalize3(inf.axisDir);
         this.constraintPlane = { normal: { x: 0, y: 0, z: 1 }, d: -inf.point.z };
       } else if (inf.type === 'guide' && inf.entityId) {
+        // Any guide (infinite or a measured segment) works like an edge for parallel guides
         const g = ctx.model.guides.get(inf.entityId);
-        if (g && !g.finiteEnd) {
-          this.parallelDir = normalize3(g.dir);
+        const dir = g ? normalize3(g.finiteEnd ? sub3(g.finiteEnd, g.origin) : g.dir) : null;
+        if (dir && len3(dir) > 0.5) {
+          this.parallelDir = dir;
           this.constraintPlane = { normal: { x: 0, y: 0, z: 1 }, d: -inf.point.z };
         }
       }

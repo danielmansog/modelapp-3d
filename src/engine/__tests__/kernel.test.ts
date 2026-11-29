@@ -231,6 +231,35 @@ describe('BRepModel & DCEL Face Kernel', () => {
     expect(intInf.point.y).toBeCloseTo(3, 3);
   });
 
+  it('las líneas guía se enganchan como las aristas aunque estén sobre una cara', () => {
+    const model = new BRepModel();
+    makeRect(model, 0, 0, 6, 6);
+    const infinite = model.addGuide({ x: 3, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+    const measured = model.addGuide({ x: 1, y: 1, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 5, y: 1, z: 0 });
+    const cam = new CameraController(1200, 800);
+    const toNDC = (p: { x: number; y: number; z: number }) => {
+      const s = cam.projectToScreen(p, 1200, 800);
+      return [(s.x / 1200) * 2 - 1, 1 - (s.y / 800) * 2] as const;
+    };
+
+    // Over the face, on the infinite guide: guide wins over the face
+    const [ax, ay] = toNDC({ x: 3, y: 4.2, z: 0 });
+    const a = runInference(ax, ay, 1200, 800, cam, model);
+    expect(a.type).toBe('guide');
+    expect(a.entityId).toBe(infinite.id);
+    expect(a.point.x).toBeCloseTo(3, 3);
+
+    // Measured (finite) guide segment also locks
+    const [bx, by] = toNDC({ x: 4.3, y: 1, z: 0 });
+    const b = runInference(bx, by, 1200, 800, cam, model);
+    expect(b.type).toBe('guide');
+    expect(b.entityId).toBe(measured.id);
+
+    // Away from guides the face is still reported
+    const [cx, cy] = toNDC({ x: 4.5, y: 4.5, z: 0 });
+    expect(runInference(cx, cy, 1200, 800, cam, model).type).toBe('on_face');
+  });
+
   it('importa objetos 3D en formatos OBJ, STL y SKM preservando caras y suavizando diagonales coplanares', async () => {
     // 1. OBJ con quads y vértices desplazados en Z (-5..0 -> se apoya en Z=0)
     const objContent = `
