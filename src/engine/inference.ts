@@ -105,17 +105,45 @@ export function runInference(
     };
   }
 
-  // 3. Check Midpoints
-  let bestMid: { pt: Vec3; edgeId: string; px: number } | null = null;
+  // Guide segments (infinite lines are clipped to a large span) are shared by
+  // the midpoint split below and by the guide intersection checks.
+  const guideSegs: { a: Vec3; b: Vec3 }[] =
+    model.guides.size > 0
+      ? Array.from(model.guides.values()).map((g) => ({
+          a: g.finiteEnd ? g.origin : add3(g.origin, scale3(g.dir, -800)),
+          b: g.finiteEnd ?? add3(g.origin, scale3(g.dir, 800)),
+        }))
+      : [];
+
+  // 3. Check Midpoints. A guide crossing an edge splits it into pieces, and the
+  // midpoint of every piece is a snap too (e.g. from an edge end to the crossing).
+  let bestMid: { pt: Vec3; edgeId: string; px: number; label: string } | null = null;
   for (const e of model.edges.values()) {
     if (!getCache().segmentMayBeNear(e.v1, e.v2, screenX, screenY, SNAP_RADIUS_PX)) continue;
     const p1 = model.vertices.get(e.v1)?.p;
     const p2 = model.vertices.get(e.v2)?.p;
     if (!p1 || !p2) continue;
-    const mid = lerp3(p1, p2, 0.5);
-    const d = screenDist(mid);
-    if (d <= SNAP_RADIUS_PX && (!bestMid || d < bestMid.px)) {
-      bestMid = { pt: mid, edgeId: e.id, px: d };
+    const ts = [0, 1];
+    for (const g of guideSegs) {
+      const hit = segmentSegmentIntersect3D(g.a, g.b, p1, p2, 1e-4);
+      if (!hit || hit.tb <= 1e-6 || hit.tb >= 1 - 1e-6) continue;
+      if (ts.every((t) => Math.abs(t - hit.tb) > 1e-6)) ts.push(hit.tb);
+    }
+    ts.sort((a, b) => a - b);
+    const split = ts.length > 2;
+    // The whole-edge midpoint keeps working even when a guide crosses the edge.
+    const midTs: { t: number; label: string }[] = [{ t: 0.5, label: 'Punto medio' }];
+    if (split) {
+      for (let i = 0; i < ts.length - 1; i++) {
+        midTs.push({ t: (ts[i] + ts[i + 1]) * 0.5, label: 'Punto medio del tramo' });
+      }
+    }
+    for (const { t, label } of midTs) {
+      const mid = lerp3(p1, p2, t);
+      const d = screenDist(mid);
+      if (d <= SNAP_RADIUS_PX && (!bestMid || d < bestMid.px)) {
+        bestMid = { pt: mid, edgeId: e.id, px: d, label };
+      }
     }
   }
 
@@ -135,7 +163,7 @@ export function runInference(
     return {
       point: bestMid.pt,
       type: 'midpoint',
-      label: 'Punto medio',
+      label: bestMid.label,
       color: '#06B6D4',
       edgeId: bestMid.edgeId,
     };
@@ -151,11 +179,7 @@ export function runInference(
   }
 
   // 3b. Check Guide-Guide and Guide-Edge Intersections
-  if (model.guides.size > 0) {
-    const guideSegs = Array.from(model.guides.values()).map((g) => ({
-      a: g.finiteEnd ? g.origin : add3(g.origin, scale3(g.dir, -800)),
-      b: g.finiteEnd || add3(g.origin, scale3(g.dir, 800)),
-    }));
+  if (guideSegs.length > 0) {
     let bestInt: { pt: Vec3; px: number } | null = null;
 
     for (let i = 0; i < guideSegs.length; i++) {

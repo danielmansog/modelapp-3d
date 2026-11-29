@@ -231,6 +231,35 @@ describe('BRepModel & DCEL Face Kernel', () => {
     expect(intInf.point.y).toBeCloseTo(3, 3);
   });
 
+  it('calcula el punto medio de cada tramo cuando una guía cruza una arista', () => {
+    const model = new BRepModel();
+    makeRect(model, 0, 0, 6, 6);
+    model.addGuide({ x: 2, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+    const cam = new CameraController(1200, 800);
+    const inferAt = (p: { x: number; y: number; z: number }) => {
+      const s = cam.projectToScreen(p, 1200, 800);
+      return runInference((s.x / 1200) * 2 - 1, 1 - (s.y / 800) * 2, 1200, 800, cam, model);
+    };
+
+    // Punto medio entre el extremo x=0 y el cruce de la guía en x=2
+    const left = inferAt({ x: 1, y: 0, z: 0 });
+    expect(left.type).toBe('midpoint');
+    expect(left.point.x).toBeCloseTo(1, 5);
+    expect(left.label).toBe('Punto medio del tramo');
+
+    // El punto medio original de toda la arista sigue disponible
+    const center = inferAt({ x: 3, y: 0, z: 0 });
+    expect(center.type).toBe('midpoint');
+    expect(center.point.x).toBeCloseTo(3, 5);
+    expect(center.label).toBe('Punto medio');
+
+    // Tramo entre el cruce y el otro extremo
+    const right = inferAt({ x: 4, y: 0, z: 0 });
+    expect(right.type).toBe('midpoint');
+    expect(right.point.x).toBeCloseTo(4, 5);
+    expect(right.label).toBe('Punto medio del tramo');
+  });
+
   it('las líneas guía se enganchan como las aristas aunque estén sobre una cara', () => {
     const model = new BRepModel();
     makeRect(model, 0, 0, 6, 6);
