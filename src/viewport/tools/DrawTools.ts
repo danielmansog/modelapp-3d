@@ -218,9 +218,18 @@ export class RectangleTool implements ModelingTool {
   }
 
   cancel(ctx: ToolContext): void {
+    const wasTracing = this.corner1 !== null;
     this.corner1 = null;
     this.lastCorner2 = null;
     ctx.clearOverlay();
+    ctx.callbacks.onVCBChange(this.vcbLabel, '');
+    if (wasTracing) {
+      // Escape con un rectángulo a medio trazar: se cancela y la herramienta sigue activa.
+      ctx.callbacks.onStatusChange(this.defaultStatus);
+    } else {
+      // Escape sin ningún clic: se abandona la herramienta y se vuelve a Seleccionar.
+      ctx.callbacks.onToolRequest('select');
+    }
   }
 }
 
