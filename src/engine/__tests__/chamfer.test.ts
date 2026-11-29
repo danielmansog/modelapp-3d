@@ -268,7 +268,7 @@ describe('Chaflán y redondeo de aristas', () => {
       }
     });
 
-    it('redondea las cuatro aristas de la base y las cuatro verticales... salvo la tercera de cada esquina', () => {
+    it('redondea las cuatro aristas de la base, cada esquina con dos biseles en inglete', () => {
       const model = makeBox(2, 2, 2);
       const r = 0.3;
       expect(executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: r }).success).toBe(true);
@@ -276,13 +276,6 @@ describe('Chaflán y redondeo de aristas', () => {
       expect(executeChamfer(model, findEdge(model, [0, r, 0], [0, 2, 0]), { mode: 'round', size: r }).success).toBe(true);
       expect(executeChamfer(model, findEdge(model, [r, 2, 0], [2 - r, 2, 0]), { mode: 'round', size: r }).success).toBe(true);
       expectSound(model);
-
-      // A vertical edge now ends where two fillets already meet: three bevels in one corner
-      const before = model.faces.size;
-      const third = executeChamfer(model, findEdge(model, [0, 0, r], [0, 0, 2]), { mode: 'round', size: r });
-      expect(third.success).toBe(false);
-      expect(third.reason).toMatch(/varios biseles/);
-      expect(model.faces.size).toBe(before);
     });
 
     it('una arista vertical sobre un redondeo de la base también se une en inglete', () => {
@@ -299,6 +292,73 @@ describe('Chaflán y redondeo de aristas', () => {
       const res = planChamfer(model, findEdge(model, [0, 0.4, 0], [0, 2, 0]), { mode: 'flat', size: 0.3 });
       expect(res.ok).toBe(false);
     });
+
+    describe('tercera arista de una esquina (remate de esquina)', () => {
+      const cornerBox = (mode: 'round' | 'flat', r: number) => {
+        const model = makeBox(3, 2, 1);
+        executeChamfer(model, findEdge(model, [0, 0, 1], [3, 0, 1]), { mode, size: r });
+        executeChamfer(model, findEdge(model, [0, r, 1], [0, 2, 1]), { mode, size: r });
+        return model;
+      };
+
+      it('redondea la arista vertical que llega a la esquina de dos redondeos (caso del usuario)', () => {
+        const r = 0.3;
+        const model = cornerBox('round', r);
+        expect(model.faces.size).toBe(22);
+        // The requested radius differs: the corner forces the existing radius and segments
+        const res = executeChamfer(model, findEdge(model, [0, 0, 0], [0, 0, 1 - r]), { mode: 'round', size: 0.15, segments: 5 });
+        expect(res.success).toBe(true);
+        expect(res.adjusted).toEqual({ mode: 'round', size: expect.closeTo(r, 9), segments: 8 });
+        // 8 strips for the new fillet + 8² triangles for the spherical corner
+        expect(res.faceIds.length).toBe(8 + 64);
+        expectSound(model);
+        // Corner patch lies on the sphere of radius r centred at (r, r, 1 − r)
+        for (const fid of res.faceIds.slice(8)) {
+          for (const vid of model.faces.get(fid)!.outerLoop) {
+            const p = model.vertices.get(vid)!.p;
+            expect(Math.hypot(p.x - r, p.y - r, p.z - (1 - r))).toBeCloseTo(r, 6);
+          }
+        }
+      });
+
+      it('con tres chaflanes la esquina se cierra con un triángulo', () => {
+        const model = cornerBox('flat', 0.3);
+        const res = executeChamfer(model, findEdge(model, [0, 0, 0], [0, 0, 0.7]), { mode: 'flat', size: 0.3 });
+        expect(res.success).toBe(true);
+        expect(res.faceIds.length).toBe(2);
+        expectSound(model);
+      });
+
+      it('redondea las 12 aristas de una caja con un volumen próximo al analítico', () => {
+        const model = makeBox(3, 2, 1);
+        const r = 0.25;
+        const o = { mode: 'round' as const, size: r };
+        const seq: [[number, number, number], [number, number, number]][] = [
+          [[0, 0, 1], [3, 0, 1]],
+          [[3, r, 1], [3, 2, 1]],
+          [[3 - r, 2, 1], [0, 2, 1]],
+          [[0, 2 - r, 1], [0, r, 1]],
+          [[0, 0, 0], [3, 0, 0]],
+          [[3, r, 0], [3, 2, 0]],
+          [[3 - r, 2, 0], [0, 2, 0]],
+          [[0, 2 - r, 0], [0, r, 0]],
+          [[0, 0, r], [0, 0, 1 - r]],
+          [[3, 0, r], [3, 0, 1 - r]],
+          [[3, 2, r], [3, 2, 1 - r]],
+          [[0, 2, r], [0, 2, 1 - r]],
+        ];
+        for (const [a, b] of seq) {
+          const res = executeChamfer(model, findEdge(model, a, b), o);
+          expect(res.success, `${a} → ${b}: ${res.reason ?? ''}`).toBe(true);
+        }
+        expect(model.faces.size).toBe(6 + 12 * 8 + 8 * 64);
+        expectSound(model);
+        // Exact rounded box: inner box + slabs + quarter cylinders + sphere
+        const [a, b, c] = [3 - 2 * r, 2 - 2 * r, 1 - 2 * r];
+        const exact = a * b * c + 2 * r * (a * b + b * c + a * c) + Math.PI * r * r * (a + b + c) + (4 / 3) * Math.PI * r ** 3;
+        expect(volume(model)).toBeLessThan(exact);
+        expect(volume(model)).toBeGreaterThan(exact - 0.02);
+      });
+    });
   });
 });
-

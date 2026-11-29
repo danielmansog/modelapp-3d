@@ -42,6 +42,8 @@ export class ChamferTool implements ModelingTool {
   private currentSize = 0;
   private lastSize = 0;
   private segments = DEFAULT_FILLET_SEGMENTS;
+  /** When the active edge was picked (a double click's first click picks it). */
+  private pickedAt = 0;
 
   constructor(mode: ChamferMode) {
     this.mode = mode;
@@ -98,9 +100,11 @@ export class ChamferTool implements ModelingTool {
       for (const [a, b] of chamferPreviewSegments(res.plan)) ov.previewEdges.push({ a, b, color: PREVIEW_COLOR });
       if (seg) ov.previewEdges.push({ a: seg[0], b: seg[1], color: HOVER_COLOR, dashed: true });
       ctx.callbacks.onStatusChange(
-        this.mode === 'flat'
-          ? 'Mueve el cursor o escribe la distancia + Enter. Clic para confirmar.'
-          : `Mueve el cursor o escribe el radio (o "radio;segmentos") + Enter. Segmentos: ${this.segments}.`
+        res.plan.adjusted
+          ? `${this.describeAdjusted(ctx, res.plan.adjusted)} Clic para confirmar.`
+          : this.mode === 'flat'
+            ? 'Mueve el cursor o escribe la distancia + Enter. Clic para confirmar.'
+            : `Mueve el cursor o escribe el radio (o "radio;segmentos") + Enter. Segmentos: ${this.segments}.`
       );
     } else {
       if (seg) ov.previewEdges.push({ a: seg[0], b: seg[1], color: INVALID_COLOR });
@@ -146,6 +150,19 @@ export class ChamferTool implements ModelingTool {
     return this.mode === 'flat' ? setback : setback * Math.tan(frame.angle / 2);
   }
 
+  /** Explains that a corner shared with two other bevels forces the same bevel. */
+  private describeAdjusted(
+    ctx: ToolContext,
+    adj: { mode: ChamferMode; size: number; segments: number },
+    done = false
+  ): string {
+    const size = formatLength(adj.size, ctx.getUnits());
+    const what = adj.mode === 'round' ? `redondeo de radio ${size} y ${adj.segments} segmentos` : `chaflán de ${size}`;
+    return done
+      ? `Esquina rematada: se ha usado el mismo ${what} que los otros dos biseles.`
+      : `Esta arista cierra una esquina con otros dos biseles: se usará el mismo ${what}.`;
+  }
+
   onPointerDown(ctx: ToolContext, e: PointerEvent, _inf: InferenceResult, ndcX: number, ndcY: number): void {
     if (e.button !== 0) return;
     if (!this.activeEdgeId) {
@@ -156,6 +173,7 @@ export class ChamferTool implements ModelingTool {
         return;
       }
       this.activeEdgeId = edgeId;
+      this.pickedAt = performance.now();
       this.hoveredEdgeId = null;
       this.currentSize = this.measureFromRay(ctx, ndcX, ndcY) ?? 0;
       ctx.callbacks.onVCBChange(this.vcbLabel, '');
@@ -185,6 +203,9 @@ export class ChamferTool implements ModelingTool {
 
   onDoubleClick(ctx: ToolContext, e: PointerEvent, _inf: InferenceResult, ndcX: number, ndcY: number): void {
     if (this.activeEdgeId) {
+      // The first click of this double click just picked the edge: repeat the last measure
+      // instead of committing whatever the cursor measured in between.
+      if (this.lastSize > 1e-6 && performance.now() - this.pickedAt < 600) this.currentSize = this.lastSize;
       this.commit(ctx);
       return;
     }
@@ -207,6 +228,7 @@ export class ChamferTool implements ModelingTool {
       });
       if (res.success) {
         this.lastSize = this.currentSize;
+        if (res.adjusted) message = this.describeAdjusted(ctx, res.adjusted, true);
         ctx.selection.edges.delete(this.activeEdgeId);
         ctx.callbacks.onModelMutated(true);
         ctx.refreshModelView();

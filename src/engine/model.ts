@@ -180,14 +180,14 @@ export class BRepModel {
   ensureEdgeBetween(
     v1: string,
     v2: string,
-    flags: { soft?: boolean; smooth?: boolean; bevel?: boolean } = {}
+    flags: { soft?: boolean; smooth?: boolean; bevel?: boolean | string } = {}
   ): Edge {
     const existing = this.findEdgeBetween(v1, v2);
     if (existing) return existing;
     const edge: Edge = { id: nextId('e'), v1, v2 };
     if (flags.soft) edge.soft = true;
     if (flags.smooth) edge.smooth = true;
-    if (flags.bevel) edge.bevel = true;
+    if (flags.bevel) edge.bevel = flags.bevel;
     this.edges.set(edge.id, edge);
     return edge;
   }
