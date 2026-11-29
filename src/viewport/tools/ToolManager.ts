@@ -39,6 +39,7 @@ import {
   ZoomTool,
 } from './MeasureTools';
 import { ChamferTool } from './ChamferTool';
+import { RevolveTool } from './RevolveTool';
 import { getToolCursor } from '../../ui/toolCursors';
 
 export class ToolManager {
@@ -90,6 +91,7 @@ export class ToolManager {
       new DimensionTool(),
       new ChamferTool('flat'),
       new ChamferTool('round'),
+      new RevolveTool(),
     ];
     for (const t of list) this.tools.set(t.id, t);
 

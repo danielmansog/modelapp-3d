@@ -123,7 +123,8 @@ export type ToolId =
   | 'polygon'
   | 'dimension'
   | 'chamfer'
-  | 'fillet';
+  | 'fillet'
+  | 'revolve';
 
 export type AxisLock = 'x' | 'y' | 'z' | null;
 

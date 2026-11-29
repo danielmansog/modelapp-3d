@@ -18,6 +18,7 @@ import {
   ProtractorIcon,
   PushPullIcon,
   RectangleIcon,
+  RevolveIcon,
   RotateIcon,
   ScaleIcon,
   SearchIcon,
@@ -58,6 +59,7 @@ const EXTRA_TOOLS: ToolButtonMeta[] = [
   { id: 'dimension', label: 'Acotación', shortcut: '', icon: <DimensionIcon /> },
   { id: 'chamfer', label: 'Chaflán', shortcut: '', icon: <ChamferIcon /> },
   { id: 'fillet', label: 'Redondear arista', shortcut: '', icon: <FilletIcon /> },
+  { id: 'revolve', label: 'Revolución', shortcut: '', icon: <RevolveIcon /> },
 ];
 
 interface LeftToolbarProps {
@@ -112,7 +114,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             type="button"
             className={`tool-btn ${isExtraActive || moreOpen ? 'active' : ''}`}
             onClick={() => setMoreOpen((v) => !v)}
-            title="Más herramientas (Arco, Equidistancia, Polígono, Acotación, Chaflán, Redondeo)"
+            title="Más herramientas (Arco, Equidistancia, Polígono, Acotación, Chaflán, Redondeo, Revolución)"
           >
             <MoreDotsIcon />
           </button>

@@ -181,3 +181,12 @@ export const FilletIcon: React.FC<IconProps> = ({ size = 20 }) => (
     <path d="M4 11C4 7.1 7.1 4 11 4" stroke="#DC2626" strokeWidth="2.2" strokeLinecap="round" />
   </svg>
 );
+
+export const RevolveIcon: React.FC<IconProps> = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <path d="M12 2.5V21.5" stroke="#475569" strokeWidth="1.2" strokeDasharray="2 2" />
+    <path d="M12 6.5H17.5V17.5H12" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M8.5 19.5C5.3 17.9 4.3 13.8 6.1 10.4C6.8 9.1 7.9 7.9 9.2 7" stroke="#DC2626" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M9.2 7L6.2 6.6L7.9 9.4L9.2 7Z" fill="#DC2626" />
+  </svg>
+);

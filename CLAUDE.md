@@ -64,6 +64,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      esquina recta con dos biseles iguales se remata con una esfera (o triángulo)
                      y fuerza la misma medida (`plan.adjusted`)
   smoothing.ts       normales por vértice para caras con aristas `smooth`
+  revolve.ts         revolución de una cara alrededor de un eje (360° o parcial con tapas),
+                     sustituye el perfil y suelda los anillos
   transforms.ts      mover / rotar / escalar / borrar selección
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
@@ -134,7 +136,9 @@ Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`
 Archivos: `SelectTool.ts`, `DrawTools.ts` (línea, rectángulo, círculo/polígono, arco),
 `ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),
 `MeasureTools.ts` (medir, transportador, acotación, orbitar, desplazar, zoom),
-`ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `ToolManager.ts` (registro y eventos).
+`ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `RevolveTool.ts` (revolución
+`'revolve'`: cara de perfil, eje por dos puntos o arista y ángulo), `ToolManager.ts` (registro y
+eventos).
 
 **Añadir una herramienta** — tocar todos estos puntos:
 1. `ToolId` en `engine/types.ts`.

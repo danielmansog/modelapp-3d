@@ -19,6 +19,7 @@ import {
   ProtractorIcon,
   PushPullIcon,
   RectangleIcon,
+  RevolveIcon,
   RotateIcon,
   ScaleIcon,
   SelectIcon,
@@ -61,6 +62,7 @@ const TOOL_ICONS: Record<ToolId, { icon: React.ReactElement; spec: CursorSpec }>
   dimension: { icon: <DimensionIcon size={24} />, spec: { mode: 'badge' } },
   chamfer: { icon: <ChamferIcon size={24} />, spec: { mode: 'badge' } },
   fillet: { icon: <FilletIcon size={24} />, spec: { mode: 'badge' } },
+  revolve: { icon: <RevolveIcon size={24} />, spec: { mode: 'badge' } },
 };
 
 /** Extracts the inner markup of an icon's <svg> by rendering it into a detached node. */

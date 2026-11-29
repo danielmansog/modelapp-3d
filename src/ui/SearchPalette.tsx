@@ -48,6 +48,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
       { id: 't-dimension', label: 'Acotación', category: 'Herramientas', action: () => onSelectTool('dimension') },
       { id: 't-chamfer', label: 'Chaflán recto en arista', category: 'Herramientas', action: () => onSelectTool('chamfer') },
       { id: 't-fillet', label: 'Redondear arista (chaflán redondeado)', category: 'Herramientas', action: () => onSelectTool('fillet') },
+      { id: 't-revolve', label: 'Revolución (perfil alrededor de un eje)', category: 'Herramientas', action: () => onSelectTool('revolve') },
       { id: 't-orbit', label: 'Orbitar', category: 'Cámara', shortcut: 'O', action: () => onSelectTool('orbit') },
       { id: 't-pan', label: 'Desplazar', category: 'Cámara', shortcut: 'H', action: () => onSelectTool('pan') },
       { id: 't-zoom', label: 'Zoom', category: 'Cámara', shortcut: 'Z', action: () => onSelectTool('zoom') },
