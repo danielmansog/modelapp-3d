@@ -49,6 +49,14 @@ export class ToolManager {
   private middleDragging = false;
   private middleLastX = 0;
   private middleLastY = 0;
+  /** Arrastre con botón derecho: desplaza la vista; si apenas se mueve, se abre el menú contextual. */
+  private rightDragging = false;
+  private rightStartX = 0;
+  private rightStartY = 0;
+  private rightLastX = 0;
+  private rightLastY = 0;
+  private rightPanned = false;
+  private suppressContextMenu = false;
   private lastClickTime = 0;
   private clickCount = 0;
 
@@ -206,6 +214,12 @@ export class ToolManager {
         return;
       }
       if (e.button === 2) {
+        this.rightDragging = true;
+        this.rightPanned = false;
+        this.suppressContextMenu = false;
+        this.rightStartX = this.rightLastX = e.clientX;
+        this.rightStartY = this.rightLastY = e.clientY;
+        el.setPointerCapture(e.pointerId);
         return;
       }
 
@@ -245,6 +259,21 @@ export class ToolManager {
         }
         return;
       }
+      if (this.rightDragging) {
+        if (!this.rightPanned) {
+          const tx = e.clientX - this.rightStartX;
+          const ty = e.clientY - this.rightStartY;
+          if (tx * tx + ty * ty < 16) return; // umbral de 4 px antes de empezar a desplazar
+          this.rightPanned = true;
+          this.applyCursor('pan');
+        }
+        const dx = e.clientX - this.rightLastX;
+        const dy = e.clientY - this.rightLastY;
+        this.rightLastX = e.clientX;
+        this.rightLastY = e.clientY;
+        this.ctx.viewport.cameraController.pan(dx, dy, this.ctx.viewport.container.clientHeight);
+        return;
+      }
 
       const { ndcX, ndcY, sx, sy } = this.getNDC(e);
       const inf = this.computeInference(ndcX, ndcY);
@@ -271,6 +300,15 @@ export class ToolManager {
         this.applyCursor();
         return;
       }
+      if (e.button === 2 && this.rightDragging) {
+        this.rightDragging = false;
+        if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+        if (this.rightPanned) {
+          this.suppressContextMenu = true; // el contextmenu llega justo después del pointerup
+          this.applyCursor();
+        }
+        return;
+      }
       const { ndcX, ndcY } = this.getNDC(e);
       const inf = this.computeInference(ndcX, ndcY);
       this.activeTool.onPointerUp(this.ctx, e, inf, ndcX, ndcY);
@@ -288,6 +326,10 @@ export class ToolManager {
 
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      if (this.suppressContextMenu) {
+        this.suppressContextMenu = false;
+        return;
+      }
       const { ndcX, ndcY, sx, sy } = this.getNDC(e);
       const edgeId = pickEdgeNearScreen(this.ctx, sx, sy, ndcX, ndcY, 10) || undefined;
       const guideId = edgeId ? undefined : pickGuideNearScreen(this.ctx, sx, sy, ndcX, ndcY, 11) || undefined;
