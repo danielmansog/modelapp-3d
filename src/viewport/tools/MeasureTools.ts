@@ -12,7 +12,12 @@ import {
   sub3,
 } from '../../engine/math';
 import { rotatePointAroundAxis } from '../../engine/transforms';
-import { ModelingTool, ToolContext, createEmptyOverlay } from './ToolContext';
+import {
+  ModelingTool,
+  ToolContext,
+  createEmptyOverlay,
+  pickOrbitFocusPoint,
+} from './ToolContext';
 
 export class TapeTool implements ModelingTool {
   id = 'tape' as const;
@@ -384,11 +389,21 @@ export class OrbitTool implements ModelingTool {
   private lastX = 0;
   private lastY = 0;
 
-  onPointerDown(_ctx: ToolContext, e: PointerEvent): void {
+  onPointerDown(
+    ctx: ToolContext,
+    e: PointerEvent,
+    _inf: InferenceResult,
+    ndcX: number,
+    ndcY: number
+  ): void {
     if (e.button !== 0) return;
     this.dragging = true;
     this.lastX = e.clientX;
     this.lastY = e.clientY;
+    if (!e.shiftKey) {
+      const focus = pickOrbitFocusPoint(ctx, ndcX, ndcY);
+      if (focus) ctx.viewport.cameraController.focusOrbitDepth(focus);
+    }
   }
 
   onPointerMove(ctx: ToolContext, e: PointerEvent): void {

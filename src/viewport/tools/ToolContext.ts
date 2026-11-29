@@ -209,6 +209,31 @@ export function pickFaceAtNDC(
   return { faceId: hit.faceId, point: hit.point, normal: hit.normal };
 }
 
+/**
+ * Punto de referencia para el pivote de órbita: la cara bajo el cursor si la hay;
+ * si no, el centro del objeto seleccionado o, en su defecto, el de todo el modelo.
+ * Así los objetos pequeños (o alejados del target) giran alrededor de su profundidad
+ * real en lugar de hacerlo alrededor de un punto lejano que los saca de la vista.
+ */
+export function pickOrbitFocusPoint(
+  ctx: ToolContext,
+  ndcX: number,
+  ndcY: number
+): Vec3 | null {
+  const hit = pickFaceAtNDC(ctx, ndcX, ndcY);
+  if (hit) return hit.point;
+
+  const hasSelection =
+    ctx.selection.edges.size > 0 || ctx.selection.faces.size > 0;
+  const bbox = ctx.model.getBoundingBox(hasSelection ? ctx.selection : undefined);
+  if (!bbox) return null;
+  return {
+    x: (bbox.min.x + bbox.max.x) * 0.5,
+    y: (bbox.min.y + bbox.max.y) * 0.5,
+    z: (bbox.min.z + bbox.max.z) * 0.5,
+  };
+}
+
 export function createEmptyOverlay(): OverlayState {
   return {
     inference: null,

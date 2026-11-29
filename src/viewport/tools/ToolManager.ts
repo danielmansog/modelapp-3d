@@ -18,6 +18,7 @@ import {
   pickEdgeNearScreen,
   pickFaceAtNDC,
   pickGuideNearScreen,
+  pickOrbitFocusPoint,
 } from './ToolContext';
 import { SelectTool } from './SelectTool';
 import { ArcTool, CircleTool, LineTool, RectangleTool } from './DrawTools';
@@ -213,6 +214,11 @@ export class ToolManager {
         this.middleLastY = e.clientY;
         el.setPointerCapture(e.pointerId);
         this.applyCursor(e.shiftKey ? 'pan' : 'orbit');
+        if (!e.shiftKey) {
+          const { ndcX, ndcY } = this.getNDC(e);
+          const focus = pickOrbitFocusPoint(this.ctx, ndcX, ndcY);
+          if (focus) this.ctx.viewport.cameraController.focusOrbitDepth(focus);
+        }
         return;
       }
       if (e.button === 2) {
@@ -321,7 +327,8 @@ export class ToolManager {
       (e) => {
         e.preventDefault();
         const { ndcX, ndcY } = this.getNDC(e);
-        this.ctx.viewport.cameraController.zoom(e.deltaY, ndcX, ndcY);
+        const hit = pickFaceAtNDC(this.ctx, ndcX, ndcY);
+        this.ctx.viewport.cameraController.zoom(e.deltaY, ndcX, ndcY, hit?.point ?? null);
       },
       { passive: false }
     );

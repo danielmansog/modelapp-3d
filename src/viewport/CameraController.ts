@@ -109,6 +109,35 @@ export class CameraController implements CameraProjectionAdapter {
     this.orthographicCamera.updateMatrixWorld();
   }
 
+  /**
+   * Alinea el pivote de órbita (`target`) con la profundidad de `point` a lo largo del
+   * eje de visión, sin alterar la imagen. En perspectiva la cámara se queda donde está
+   * y la distancia pasa a ser la profundidad del punto; en paralela la escala la fija
+   * el frustum, así que se conserva y la cámara solo se desliza por su eje (no se ve).
+   */
+  focusOrbitDepth(point: Vec3): void {
+    const camPos = this.perspectiveCamera.position;
+    const forward = new THREE.Vector3();
+    this.perspectiveCamera.getWorldDirection(forward);
+    const depth =
+      (point.x - camPos.x) * forward.x +
+      (point.y - camPos.y) * forward.y +
+      (point.z - camPos.z) * forward.z;
+
+    if (!Number.isFinite(depth) || depth < CameraController.MIN_DISTANCE) return;
+    // Mantiene el mismo rango de distancias que el zoom; si el punto está más lejos,
+    // no es un buen pivote y se deja el target actual.
+    if (this.isPerspective && depth > 1200) return;
+
+    this.target.set(
+      camPos.x + forward.x * depth,
+      camPos.y + forward.y * depth,
+      camPos.z + forward.z * depth
+    );
+    if (this.isPerspective) this.distance = depth;
+    this.updateCameras();
+  }
+
   orbit(dxPixels: number, dyPixels: number): void {
     const sensitivity = 0.0065;
     this.theta -= dxPixels * sensitivity;
@@ -131,10 +160,37 @@ export class CameraController implements CameraProjectionAdapter {
     this.updateCameras();
   }
 
-  zoom(deltaY: number, ndcX = 0, ndcY = 0): void {
+  /**
+   * Zoom hacia el cursor. Si se pasa `focus` (el punto de superficie bajo el cursor),
+   * la vista escala alrededor de ese punto: la cámara y el target se acercan a él en
+   * la misma proporción, así que nunca lo atraviesan y el punto queda fijo en pantalla.
+   * Sin `focus` se mantiene el comportamiento anterior (punto sobre el plano del target).
+   */
+  zoom(deltaY: number, ndcX = 0, ndcY = 0, focus?: Vec3 | null): void {
     const factor = deltaY > 0 ? 1.12 : 1 / 1.12;
     const prevDist = this.distance;
     const nextDist = Math.max(CameraController.MIN_DISTANCE, Math.min(1200, prevDist * factor));
+    const scale = nextDist / prevDist;
+
+    if (focus) {
+      const camPos = this.perspectiveCamera.position;
+      const forward = new THREE.Vector3();
+      this.perspectiveCamera.getWorldDirection(forward);
+      const depth =
+        (focus.x - camPos.x) * forward.x +
+        (focus.y - camPos.y) * forward.y +
+        (focus.z - camPos.z) * forward.z;
+      if (depth > CameraController.MIN_DISTANCE) {
+        this.target.set(
+          focus.x + (this.target.x - focus.x) * scale,
+          focus.y + (this.target.y - focus.y) * scale,
+          focus.z + (this.target.z - focus.z) * scale
+        );
+        this.distance = nextDist;
+        this.updateCameras();
+        return;
+      }
+    }
 
     // Zoom toward cursor point on target plane
     const ray = this.rayFromNDC(ndcX, ndcY);
