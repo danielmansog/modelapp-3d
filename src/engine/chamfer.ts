@@ -1,6 +1,20 @@
-import { Face, Vec3 } from './types';
+import { Face, Vec2, Vec3 } from './types';
 import { BRepModel } from './model';
-import { EPS, add3, computePolygonNormal, cross3, dot3, len3, normalize3, scale3, sub3 } from './math';
+import {
+  EPS,
+  add3,
+  computePolygonNormal,
+  cross3,
+  dist3,
+  dot3,
+  len3,
+  normalize3,
+  planeBasis,
+  polygonSignedArea2D,
+  projectTo2D,
+  scale3,
+  sub3,
+} from './math';
 
 export type ChamferMode = 'flat' | 'round';
 
@@ -20,13 +34,49 @@ interface LoopRef {
   xB: string;
 }
 
-interface EndInfo {
+interface PlaneEnd {
+  kind: 'plane';
   vId: string;
   x1: string; // neighbor on face 1 side
   x2: string; // neighbor on face 2 side
   endFace: Face | null;
   points: Vec3[]; // profile points, index 0 on face 1, last on face 2
 }
+
+/**
+ * The edge ends on the cap of a previous chamfer/fillet (the corner was already bevelled along
+ * another edge). Both bevels are joined with a miter through the original corner: the previous
+ * bevel is trimmed back to the miter plane and the new profile is projected onto it.
+ */
+interface MiterEnd {
+  kind: 'miter';
+  vId: string;
+  x1: string;
+  x2: string;
+  points: Vec3[]; // profile points, index 0 on face 1, last on face 2
+  /** Profile in chain order: seq[0] pairs with chain[0] (rail face), seq[last] with chain[m] (cap). */
+  seq: Vec3[];
+  chainInF2: boolean;
+  railFace: Face;
+  capFace: Face;
+  capLoop: string[];
+  capDir: 1 | -1;
+  /** Vertices of the previous bevel's profile lying on the cap face, starting at the edge end. */
+  chain: string[];
+  /** Far ends of the previous bevel's rails, one per chain vertex. */
+  rails: string[];
+  /** Chain vertex positions once trimmed to the miter plane (last one does not move). */
+  moved: Vec3[];
+  firstStrip: Face;
+  beyondFace: Face; // face past the previous bevel (H)
+  g: string; // next cap vertex after the chain, along the edge shared by cap and H
+  tau: number; // where seq[last] falls along chain[m] → g
+  mergeStart: boolean;
+  mergeEnd: boolean;
+  mergeAll: boolean;
+}
+
+type EndInfo = PlaneEnd | MiterEnd;
 
 export interface ChamferPlan {
   edgeId: string;
@@ -143,6 +193,227 @@ function buildProfile(
   return out;
 }
 
+type EndResult = { ok: true; end: EndInfo } | { ok: false; reason: string };
+
+const TOO_MANY_FACES =
+  'El extremo de la arista toca más de tres caras (esquina con varios biseles); no se puede achaflanar.';
+
+function facesAtVertexExcept(model: BRepModel, vId: string, f1: Face, f2: Face): Face[] {
+  const out: Face[] = [];
+  for (const f of model.faces.values()) {
+    if (f.id === f1.id || f.id === f2.id) continue;
+    if (model.faceUsesVertex(f, vId)) out.push(f);
+  }
+  return out;
+}
+
+function isRailEdge(model: BRepModel, a: string, b: string): boolean {
+  const e = model.findEdgeBetween(a, b);
+  return !!e && !!(e.bevel || e.soft);
+}
+
+/** Loop of `face` containing `vId`, or null. */
+function loopWithVertex(face: Face, vId: string): string[] | null {
+  for (const loop of [face.outerLoop, ...face.holes]) if (loop.includes(vId)) return loop;
+  return null;
+}
+
+/** The single face other than `exclude` whose loops contain the edge a-b. */
+function faceAcross(model: BRepModel, a: string, b: string, exclude: Face): Face | null {
+  let found: Face | null = null;
+  for (const f of model.faces.values()) {
+    if (f.id === exclude.id) continue;
+    if (!model.faceUsesEdge(f, a, b)) continue;
+    if (found) return null;
+    found = f;
+  }
+  return found;
+}
+
+function segmentsCross2D(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = o(c, d, a);
+  const d2 = o(c, d, b);
+  const d3 = o(a, b, c);
+  const d4 = o(a, b, d);
+  const tol = 1e-12;
+  return ((d1 > tol && d2 < -tol) || (d1 < -tol && d2 > tol)) && ((d3 > tol && d4 < -tol) || (d3 < -tol && d4 > tol));
+}
+
+/** True when the closed polygon has positive area and no self-intersections. */
+function isSimplePolygon(pts: Vec3[], normal: Vec3): boolean {
+  if (pts.length < 3) return false;
+  const { origin, u, v } = planeBasis(normal);
+  const p2 = pts.map((p) => projectTo2D(p, origin, u, v));
+  if (Math.abs(polygonSignedArea2D(p2)) < 1e-10) return false;
+  const n = p2.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+      if (segmentsCross2D(p2[i], p2[(i + 1) % n], p2[j], p2[(j + 1) % n])) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Tries to join with an existing bevel at this end (see MiterEnd). Returns null when the end
+ * is not on a previous bevel's cap, so the caller falls back to a plane end.
+ */
+function planMiterEnd(
+  model: BRepModel,
+  vId: string,
+  x1: string,
+  x2: string,
+  f1: Face,
+  f2: Face,
+  towardFar: Vec3,
+  profile: Vec3[]
+): EndResult | null {
+  let chainInF2: boolean;
+  if (isRailEdge(model, vId, x1)) chainInF2 = true;
+  else if (isRailEdge(model, vId, x2)) chainInF2 = false;
+  else return null;
+
+  const railFace = chainInF2 ? f1 : f2;
+  const capFace = chainInF2 ? f2 : f1;
+  const d0 = chainInF2 ? x1 : x2;
+  const c1 = chainInF2 ? x2 : x1;
+  const capLoop = loopWithVertex(capFace, vId);
+  if (!capLoop) return null;
+  const n = capLoop.length;
+  const iV = capLoop.indexOf(vId);
+  const capDir: 1 | -1 = capLoop[(iV + 1) % n] === c1 ? 1 : capLoop[(iV - 1 + n) % n] === c1 ? -1 : (0 as never);
+  if (capDir !== 1 && capDir !== -1) return null;
+  const at = (k: number) => capLoop[(((iV + capDir * k) % n) + n) % n];
+
+  const pV = model.vertices.get(vId)!.p;
+  const u1 = normalize3(sub3(model.vertices.get(d0)!.p, pV));
+  const chain = [vId];
+  const rails = [d0];
+  let firstStrip: Face | null = null;
+  let beyondFace: Face | null = null;
+  let g = '';
+  for (let k = 0; k < n - 1; k++) {
+    const ci = at(k);
+    const cn = at(k + 1);
+    const q = faceAcross(model, ci, cn, capFace);
+    if (!q) return null;
+    const qLoop = loopWithVertex(q, ci);
+    if (!qLoop) return null;
+    const nb = loopNeighbors(qLoop, ci);
+    if (!nb || !nb.includes(rails[k]) || !nb.includes(cn)) return null;
+    const nbN = loopNeighbors(qLoop, cn);
+    const dn = nbN ? (nbN[0] === ci ? nbN[1] : nbN[0]) : null;
+    if (!dn) return null;
+    const pCn = model.vertices.get(cn)!.p;
+    const railDir = normalize3(sub3(model.vertices.get(dn)!.p, pCn));
+    const continues = qLoop.length === 4 && isRailEdge(model, cn, dn) && dot3(railDir, u1) > 0.999;
+    if (k === 0) {
+      if (!continues && qLoop.length !== 4) return null;
+      firstStrip = q;
+    }
+    if (continues) {
+      chain.push(cn);
+      rails.push(dn);
+      continue;
+    }
+    beyondFace = q;
+    g = cn;
+    break;
+  }
+  if (!firstStrip || !beyondFace || chain.length < 2) return null;
+
+  // Only the two faces of the edge and the first strip may touch the end vertex
+  if (facesAtVertexExcept(model, vId, f1, f2).length !== 1) return { ok: false, reason: TOO_MANY_FACES };
+
+  // Original corner: the edge line meets the plane of the face beyond the previous bevel
+  const nH = normalize3(beyondFace.normal);
+  const pH = model.vertices.get(beyondFace.outerLoop[0])!.p;
+  const denomC = dot3(nH, towardFar);
+  if (Math.abs(denomC) < 1e-6) return null;
+  const C = add3(pV, scale3(towardFar, -dot3(nH, sub3(pV, pH)) / denomC));
+
+  // Miter plane: through the corner, containing the third edge (cap ∩ beyond), bisecting u1/u2
+  const w = cross3(normalize3(capFace.normal), nH);
+  if (len3(w) < 1e-6) return null;
+  const wn = normalize3(w);
+  const raw = sub3(u1, towardFar);
+  const nmRaw = sub3(raw, scale3(wn, dot3(raw, wn)));
+  if (len3(nmRaw) < 1e-6) return null;
+  const nm = normalize3(nmRaw);
+  const du2 = dot3(nm, towardFar);
+  const du1 = dot3(nm, u1);
+  if (Math.abs(du2) < 0.05 || Math.abs(du1) < 0.05) {
+    return { ok: false, reason: 'El ángulo con el bisel existente es demasiado cerrado.' };
+  }
+
+  const tooBig = 'La medida es demasiado grande para el bisel existente.';
+  const points = profile.map((o) => add3(C, add3(o, scale3(towardFar, -dot3(nm, o) / du2))));
+  const moved: Vec3[] = [];
+  for (let i = 0; i < chain.length; i++) {
+    const pc = model.vertices.get(chain[i])!.p;
+    const t = -dot3(nm, sub3(pc, C)) / du1;
+    const railLen = dist3(pc, model.vertices.get(rails[i])!.p);
+    if (t < -1e-6 || t > railLen - 1e-5) return { ok: false, reason: tooBig };
+    moved.push(i === chain.length - 1 ? pc : add3(pc, scale3(u1, t)));
+  }
+
+  const seq = chainInF2 ? points : [...points].reverse();
+  const last = seq.length - 1;
+  const m = chain.length - 1;
+  const tol = 1e-6;
+  const mergeStart = dist3(seq[0], moved[0]) < tol;
+  const mergeEnd = dist3(seq[last], moved[m]) < tol;
+  const mergeAll = seq.length === chain.length && seq.every((p, k) => dist3(p, moved[k]) < tol);
+
+  const pG = model.vertices.get(g)!.p;
+  const gDir = sub3(pG, moved[m]);
+  const tau = dot3(sub3(seq[last], moved[m]), gDir) / dot3(gDir, gDir);
+  if (!mergeEnd && tau > 1 - 1e-6) return { ok: false, reason: tooBig };
+
+  if (!mergeAll) {
+    const patch = [...moved];
+    if (!mergeEnd) patch.push(seq[last]);
+    for (let k = last - 1; k >= 1; k--) patch.push(seq[k]);
+    if (!mergeStart) patch.push(seq[0]);
+    if (!isSimplePolygon(patch, nm)) {
+      return {
+        ok: false,
+        reason:
+          'Con esta medida los dos biseles se cruzarían en la esquina. Prueba con la misma medida que el bisel existente o una claramente distinta.',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    end: {
+      kind: 'miter',
+      vId,
+      x1,
+      x2,
+      points,
+      seq,
+      chainInF2,
+      railFace,
+      capFace,
+      capLoop,
+      capDir,
+      chain,
+      rails,
+      moved,
+      firstStrip,
+      beyondFace,
+      g,
+      tau,
+      mergeStart,
+      mergeEnd,
+      mergeAll,
+    },
+  };
+}
+
 function planEnd(
   model: BRepModel,
   vId: string,
@@ -151,8 +422,22 @@ function planEnd(
   f1: Face,
   f2: Face,
   axis: Vec3,
+  towardFar: Vec3,
   profile: Vec3[]
-): { ok: true; end: EndInfo } | { ok: false; reason: string } {
+): EndResult {
+  return planMiterEnd(model, vId, x1, x2, f1, f2, towardFar, profile) ?? planPlaneEnd(model, vId, x1, x2, f1, f2, axis, profile);
+}
+
+function planPlaneEnd(
+  model: BRepModel,
+  vId: string,
+  x1: string,
+  x2: string,
+  f1: Face,
+  f2: Face,
+  axis: Vec3,
+  profile: Vec3[]
+): EndResult {
   const V = model.vertices.get(vId)!.p;
   const P1 = model.vertices.get(x1)!.p;
   const P2 = model.vertices.get(x2)!.p;
@@ -172,7 +457,7 @@ function planEnd(
       }
     }
     if (!matches || endFace) {
-      return { ok: false, reason: 'El extremo de la arista toca más de tres caras; no se puede achaflanar.' };
+      return { ok: false, reason: TOO_MANY_FACES };
     }
     endFace = f;
   }
@@ -206,7 +491,7 @@ function planEnd(
     return { ok: false, reason: 'La medida es demasiado grande para las caras adyacentes.' };
   }
 
-  return { ok: true, end: { vId, x1, x2, endFace, points } };
+  return { ok: true, end: { kind: 'plane', vId, x1, x2, endFace, points } };
 }
 
 export function planChamfer(model: BRepModel, edgeId: string, opts: ChamferOptions): ChamferPlanResult {
@@ -245,9 +530,9 @@ export function planChamfer(model: BRepModel, edgeId: string, opts: ChamferOptio
   const setback = opts.mode === 'round' ? opts.size / Math.tan(angle / 2) : opts.size;
   const profile = buildProfile(opts.mode, d1, d2, setback, angle, segments);
 
-  const endA = planEnd(model, A, r1.ref.xA, r2.ref.xA, f1, f2, axis, profile);
+  const endA = planEnd(model, A, r1.ref.xA, r2.ref.xA, f1, f2, axis, axis, profile);
   if (!endA.ok) return endA;
-  const endB = planEnd(model, B, r1.ref.xB, r2.ref.xB, f1, f2, axis, profile);
+  const endB = planEnd(model, B, r1.ref.xB, r2.ref.xB, f1, f2, axis, scale3(axis, -1), profile);
   if (!endB.ok) return endB;
 
   // Profiles at both ends must not cross each other along the edge
@@ -326,7 +611,7 @@ function replaceInLoop(loop: string[], from: string, to: string): void {
   if (i >= 0) loop[i] = to;
 }
 
-function spliceEnd(endFace: Face, end: EndInfo, ids: string[]): void {
+function spliceEnd(endFace: Face, end: PlaneEnd, ids: string[]): void {
   for (const loop of [endFace.outerLoop, ...endFace.holes]) {
     const i = loop.indexOf(end.vId);
     if (i < 0) continue;
@@ -337,8 +622,112 @@ function spliceEnd(endFace: Face, end: EndInfo, ids: string[]): void {
   }
 }
 
+/** Replaces, in place, `count` loop entries starting at `start` and walking in `dir`. */
+function replaceRun(loop: string[], start: number, dir: 1 | -1, count: number, replacement: string[]): void {
+  const n = loop.length;
+  const walked: string[] = [];
+  for (let k = 0; k < n; k++) walked.push(loop[(((start + dir * k) % n) + n) % n]);
+  let next = [...replacement, ...walked.slice(count)];
+  if (dir === -1) next = next.reverse();
+  loop.length = 0;
+  loop.push(...next);
+}
+
+interface AppliedEnd {
+  /** Profile vertex ids, index 0 on face 1, last on face 2. */
+  ids: string[];
+  /** Edges that must disappear once the bevel is built. */
+  removeEdges: (string | undefined)[];
+  /** Extra edges [a, b] to create. */
+  addEdges: [string, string][];
+  /** Miter patch to create, if any. */
+  patch: { loop: string[]; orientBy: Face; c0: string; c1: string; material: Face } | null;
+}
+
+function applyPlaneEnd(model: BRepModel, plan: ChamferPlan, end: PlaneEnd): AppliedEnd {
+  const ids = end.points.map((p) => model.createVertex(p).id);
+  const last = ids.length - 1;
+  replaceInLoop(plan.ref1.loop, end.vId, ids[0]);
+  replaceInLoop(plan.ref2.loop, end.vId, ids[last]);
+  if (end.endFace) spliceEnd(end.endFace, end, ids);
+  return {
+    ids,
+    removeEdges: [model.findEdgeBetween(end.vId, end.x1)?.id, model.findEdgeBetween(end.vId, end.x2)?.id],
+    addEdges: [
+      [ids[0], end.x1],
+      [ids[last], end.x2],
+    ],
+    patch: null,
+  };
+}
+
+function applyMiterEnd(model: BRepModel, end: MiterEnd): AppliedEnd {
+  const { chain, seq, moved } = end;
+  const last = seq.length - 1;
+  const m = chain.length - 1;
+
+  // Profile vertices in chain order, reusing the trimmed chain where they coincide
+  const seqIds = seq.map((p, k) => {
+    if (end.mergeAll) return chain[k];
+    if (k === 0 && end.mergeStart) return chain[0];
+    if (k === last && end.mergeEnd) return chain[m];
+    return model.createVertex(p).id;
+  });
+
+  // Trim the previous bevel back to the miter plane
+  for (let i = 0; i < m; i++) model.vertices.get(chain[i])!.p = { ...moved[i] };
+
+  const removeEdges: (string | undefined)[] = [];
+  const addEdges: [string, string][] = [];
+
+  // Rail face: the end vertex stays (moved); the new profile starts next to it
+  if (!end.mergeStart) {
+    const loop = loopWithVertex(end.railFace, end.vId)!;
+    const i = loop.indexOf(end.vId);
+    const prev = loop[(i - 1 + loop.length) % loop.length];
+    const d0 = end.rails[0];
+    loop.splice(i, 1, ...(prev === d0 ? [end.vId, seqIds[0]] : [seqIds[0], end.vId]));
+    addEdges.push([end.vId, seqIds[0]]);
+  }
+
+  // Cap face: the previous profile leaves the cap, replaced by the new tangent point
+  const cm = chain[m];
+  const sLast = seqIds[last];
+  let capReplacement: string[];
+  if (end.mergeEnd) capReplacement = [cm];
+  else if (end.tau > 0) capReplacement = [sLast];
+  else capReplacement = [sLast, cm];
+  replaceRun(end.capLoop, end.capLoop.indexOf(end.vId), end.capDir, m + 1, capReplacement);
+
+  if (!end.mergeEnd) {
+    addEdges.push([sLast, cm]);
+    if (end.tau > 0) {
+      // The new tangent point splits the edge shared by the cap and the face beyond
+      const hLoop = loopWithVertex(end.beyondFace, cm)!;
+      const i = hLoop.indexOf(cm);
+      const n = hLoop.length;
+      if (hLoop[(i + 1) % n] === end.g) hLoop.splice(i + 1, 0, sLast);
+      else hLoop.splice(i, 0, sLast);
+      removeEdges.push(model.findEdgeBetween(cm, end.g)?.id);
+      addEdges.push([end.g, sLast]);
+    }
+  }
+
+  let patch: AppliedEnd['patch'] = null;
+  if (!end.mergeAll) {
+    const loop = [...chain];
+    if (!end.mergeEnd) loop.push(sLast);
+    for (let k = last - 1; k >= 1; k--) loop.push(seqIds[k]);
+    if (!end.mergeStart) loop.push(seqIds[0]);
+    patch = { loop, orientBy: end.firstStrip, c0: chain[0], c1: chain[1], material: end.railFace };
+  }
+
+  return { ids: end.chainInF2 ? seqIds : [...seqIds].reverse(), removeEdges, addEdges, patch };
+}
+
 /**
  * Bevels the edge shared by two faces, either with a flat chamfer or a rounded fillet.
+ * Ends that meet a previous bevel are joined to it with a miter.
  * Returns the ids of the new bevel faces.
  */
 export function executeChamfer(
@@ -349,46 +738,28 @@ export function executeChamfer(
   const res = planChamfer(model, edgeId, opts);
   if (!res.ok) return { success: false, reason: res.reason, faceIds: [] };
   const plan = res.plan;
-  const edge = model.edges.get(edgeId)!;
   const group = model.getGroupForEntity({ edgeId });
   const round = plan.mode === 'round';
 
-  const idsA = plan.endA.points.map((p) => model.createVertex(p).id);
-  const idsB = plan.endB.points.map((p) => model.createVertex(p).id);
+  const ends = [plan.endA, plan.endB].map((end) =>
+    end.kind === 'plane' ? applyPlaneEnd(model, plan, end) : applyMiterEnd(model, end)
+  );
+  const idsA = ends[0].ids;
+  const idsB = ends[1].ids;
   const last = idsA.length - 1;
-  const { endA, endB } = plan;
 
-  // Faces of the edge shrink back to the tangent/setback lines
-  replaceInLoop(plan.ref1.loop, endA.vId, idsA[0]);
-  replaceInLoop(plan.ref1.loop, endB.vId, idsB[0]);
-  replaceInLoop(plan.ref2.loop, endA.vId, idsA[last]);
-  replaceInLoop(plan.ref2.loop, endB.vId, idsB[last]);
-
-  // End caps receive the profile
-  if (endA.endFace) spliceEnd(endA.endFace, endA, idsA);
-  if (endB.endFace) spliceEnd(endB.endFace, endB, idsB);
-
-  // Remove the old edge and the edge pieces that touched the removed corners
-  const oldEdges = [
-    edge.id,
-    model.findEdgeBetween(endA.vId, endA.x1)?.id,
-    model.findEdgeBetween(endA.vId, endA.x2)?.id,
-    model.findEdgeBetween(endB.vId, endB.x1)?.id,
-    model.findEdgeBetween(endB.vId, endB.x2)?.id,
-  ];
-  for (const id of oldEdges) if (id) model.edges.delete(id);
+  model.edges.delete(edgeId);
+  for (const end of ends) for (const id of end.removeEdges) if (id) model.edges.delete(id);
 
   const newEdgeIds: string[] = [];
-  const addEdge = (a: string, b: string, soft = false, smooth = false) => {
-    newEdgeIds.push(model.ensureEdgeBetween(a, b, { soft, smooth }).id);
+  const addEdge = (a: string, b: string, flags: { soft?: boolean; smooth?: boolean; bevel?: boolean } = {}) => {
+    if (a === b) return;
+    newEdgeIds.push(model.ensureEdgeBetween(a, b, flags).id);
   };
-  addEdge(idsA[0], endA.x1);
-  addEdge(idsA[last], endA.x2);
-  addEdge(idsB[0], endB.x1);
-  addEdge(idsB[last], endB.x2);
+  for (const end of ends) for (const [a, b] of end.addEdges) addEdge(a, b);
   for (let k = 0; k <= last; k++) {
     const inner = k > 0 && k < last;
-    addEdge(idsA[k], idsB[k], round, round && inner);
+    addEdge(idsA[k], idsB[k], { soft: round, smooth: round && inner, bevel: true });
     if (k < last) {
       addEdge(idsA[k], idsA[k + 1]);
       addEdge(idsB[k], idsB[k + 1]);
@@ -414,6 +785,20 @@ export function executeChamfer(
     }
     const src = s <= 0.5 ? plan.f1 : plan.f2;
     faceIds.push(model.createFace(loop, n, src.frontMaterial, src.backMaterial).id);
+  }
+
+  // Miter patches close the gap between two bevels of different size
+  for (const end of ends) {
+    if (!end.patch) continue;
+    const { loop, orientBy, c0, c1, material } = end.patch;
+    const ref = loopWithVertex(orientBy, c0);
+    const i = ref ? ref.indexOf(c0) : -1;
+    const sameWay = !!ref && ref[(i + 1) % ref.length] === c1;
+    // Neighbouring faces must traverse their shared edge in opposite directions
+    if (sameWay) loop.reverse();
+    for (let k = 0; k < loop.length; k++) addEdge(loop[k], loop[(k + 1) % loop.length]);
+    const n = computePolygonNormal(loop.map((id) => model.vertices.get(id)!.p));
+    faceIds.push(model.createFace(loop, n, material.frontMaterial, material.backMaterial).id);
   }
 
   if (group) {

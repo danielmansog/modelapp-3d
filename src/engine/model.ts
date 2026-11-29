@@ -177,12 +177,17 @@ export class BRepModel {
   }
 
   /** Returns the edge between two existing vertices, creating it (without face rebuild) if missing. */
-  ensureEdgeBetween(v1: string, v2: string, flags: { soft?: boolean; smooth?: boolean } = {}): Edge {
+  ensureEdgeBetween(
+    v1: string,
+    v2: string,
+    flags: { soft?: boolean; smooth?: boolean; bevel?: boolean } = {}
+  ): Edge {
     const existing = this.findEdgeBetween(v1, v2);
     if (existing) return existing;
     const edge: Edge = { id: nextId('e'), v1, v2 };
     if (flags.soft) edge.soft = true;
     if (flags.smooth) edge.smooth = true;
+    if (flags.bevel) edge.bevel = true;
     this.edges.set(edge.id, edge);
     return edge;
   }

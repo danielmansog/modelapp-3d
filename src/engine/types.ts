@@ -25,6 +25,8 @@ export interface Edge {
   v2: string;
   soft?: boolean;
   smooth?: boolean;
+  /** Rail of a chamfer/fillet strip (runs along the bevelled edge). */
+  bevel?: boolean;
 }
 
 export interface Face {

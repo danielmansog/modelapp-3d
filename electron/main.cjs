@@ -14,6 +14,7 @@ function createWindow() {
     title: 'ModelApp 3D — Sin título',
     autoHideMenuBar: true,
     backgroundColor: '#CDCDCB',
+    icon: path.join(__dirname, 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

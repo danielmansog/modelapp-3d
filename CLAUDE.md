@@ -1,0 +1,124 @@
+# ModelApp 3D
+
+Aplicación de escritorio de modelado 3D estilo SketchUp para Windows: React 19 + Three.js en el
+renderer, Electron como contenedor, motor geométrico B-Rep propio en TypeScript. Toda la interfaz
+y los mensajes al usuario están en **español**; los identificadores de código, en inglés.
+
+> Mantén este archivo al día: si añades un módulo, una herramienta o cambias una invariante del
+> modelo, actualiza la sección correspondiente en el mismo cambio.
+
+## Comandos
+
+| Tarea | Comando |
+|---|---|
+| Web en desarrollo (puerto 5173, strictPort) | `npm run dev:web` |
+| Electron + Vite en desarrollo | `npm run dev` |
+| Tests (Vitest, solo motor) | `npm test` |
+| Comprobar tipos | `npx tsc --noEmit -p .` |
+| Build web | `npm run build` |
+| Instalador Windows (NSIS + portable en `release/`) | `npm run build:win` |
+
+La vista previa del navegador usa la configuración `web` de `.claude/launch.json`.
+El icono se genera con `python build/make_icon.py` (requiere Pillow): escribe `build/icon.png`,
+`build/icon.ico` (instalador y .exe), `electron/icon.ico` (ventana) y `public/favicon.png`.
+`dist/` y `release/` son artefactos generados: no editarlos.
+
+## Estructura
+
+```
+electron/            main.cjs (ventana, diálogos de archivo vía IPC), preload.cjs (window.electronAPI),
+                     dev-launcher.cjs (espera a Vite y lanza Electron)
+src/main.tsx         punto de entrada React
+src/App.tsx          estado global: modelo, selección, deshacer/rehacer (snapshots), atajos de
+                     teclado, captura numérica al VCB, abrir/guardar/exportar, menú contextual
+src/engine/          núcleo sin dependencias de UI (testeable en Node)
+  types.ts           Vec3, Vertex, Edge, Face, Group, ModelSnapshot, ToolId, InferenceResult…
+  math.ts            álgebra vectorial (add3, sub3, cross3, normalize3…), planos, polígonos 2D,
+                     formatLength / parseSingleMeasurement (unidades m/cm/mm)
+  model.ts           BRepModel: vértices/aristas/caras/grupos, addEdge con auto-cara,
+                     reconstrucción de caras por plano, weldAndCleanup, serialización
+  dcel.ts            extracción de caras planas (con agujeros) de un grafo 2D por medias aristas
+  pushPull.ts        Empujar/Tirar: deslizamiento puro, extrusión, perforación pasante
+  offset.ts          Equidistancia en una cara
+  chamfer.ts         Chaflán recto y redondeado de una arista entre dos caras. Si un extremo
+                     llega a un bisel previo (aristas `bevel`/`soft` como raíles) une ambos en
+                     inglete por el plano diagonal de la esquina; tres biseles en un vértice: no
+  smoothing.ts       normales por vértice para caras con aristas `smooth`
+  transforms.ts      mover / rotar / escalar / borrar selección
+  inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
+  screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
+  exporters.ts       triangulateFace (earcut) + exportación OBJ / STL / GLB
+  importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep
+  materials.ts       materiales integrados; presets.ts: escenas de plantilla
+  __tests__/         kernel, chamfer y orientation (*.test.ts)
+src/viewport/
+  ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
+                     previsualización, capa de selección; caché por fingerprint
+  CameraController.ts cámara orbital, rayos desde NDC, proyección a pantalla
+  sceneFingerprint.ts hash de la geometría para saber cuándo reconstruir mallas
+  ProceduralTextures.ts texturas procedurales de los materiales
+  tools/             herramientas interactivas (ver abajo)
+src/ui/              componentes React: TopMenuBar, LeftToolbar, RightPanels, MeasurementsBox
+                     (VCB), StatusBar, SearchPalette (Ctrl+K), ContextMenu, Icons, toolCursors
+src/styles/app.css   estilos globales
+```
+
+## Modelo de datos (invariantes)
+
+- `Face.outerLoop` es **CCW respecto a `face.normal`**; cada agujero en `holes` es **CW**. Con esa
+  convención el interior de la cara queda siempre a la izquierda del sentido de recorrido.
+- Las normales de un sólido cerrado deben apuntar **hacia fuera** (cara frontal = `frontMaterial`).
+  `reverseFace` invierte normal y bucles a la vez. Las caras creadas por `rebuildFacesInPlane`
+  toman una normal según el plano, no según el sólido: quien las cree debe orientarlas
+  (ver `orientWallOutward` en pushPull.ts).
+- Una arista se identifica por sus dos vértices; no hay medias aristas persistentes. Las caras
+  referencian vértices, no aristas: tras cambiar bucles hay que crear/borrar las aristas a mano
+  (`ensureEdgeBetween`) y llamar a `cleanupUnusedVertices` / `pruneGroups`.
+- `Edge.soft` oculta la línea; `Edge.smooth` además suaviza el sombreado. Cualquier campo nuevo que
+  afecte al render debe entrar en `computeSceneFingerprint`, o la vista no se refrescará.
+- `findEdgeBetween` y `getFacesForEdge` recorren todo el modelo (O(n)): en bucles grandes
+  construir mapas locales.
+- Los grupos (`EntityGroup`) guardan ids de aristas/caras: al crear entidades derivadas de una
+  agrupada, añadirlas al grupo (`getGroupForEntity`).
+- Deshacer = snapshot completo (`serialize`) apilado en `App.tsx` cuando una herramienta llama a
+  `callbacks.onModelMutated(true)`.
+
+## Herramientas interactivas
+
+Cada herramienta implementa `ModelingTool` (`tools/ToolContext.ts`): `onPointerDown/Move/Up`,
+opcionalmente `onDoubleClick`, `onVCBSubmit` (texto del cuadro de medidas), `cancel`, `activate`,
+`deactivate`. Reciben un `ToolContext` con el modelo, la selección, el viewport y callbacks
+(`onModelMutated`, `onStatusChange`, `onVCBChange`…). Previsualizar con
+`ctx.setOverlay(createEmptyOverlay() + previewEdges/previewQuads/previewLoop)`.
+Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`.
+
+Archivos: `SelectTool.ts`, `DrawTools.ts` (línea, rectángulo, círculo/polígono, arco),
+`ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),
+`MeasureTools.ts` (medir, transportador, acotación, orbitar, desplazar, zoom),
+`ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `ToolManager.ts` (registro y eventos).
+
+**Añadir una herramienta** — tocar todos estos puntos:
+1. `ToolId` en `engine/types.ts`.
+2. Clase en `viewport/tools/` y alta en la lista de `ToolManager`.
+3. Icono en `ui/Icons.tsx` y entrada en `TOOL_ICONS` de `ui/toolCursors.tsx` (es un `Record<ToolId>`:
+   si falta, no compila).
+4. Botón en `ui/LeftToolbar.tsx` (`PRIMARY_TOOLS` o `EXTRA_TOOLS`) y comando en `ui/SearchPalette.tsx`.
+5. Atajo de teclado opcional en el `onKeyDown` de `App.tsx`; menú contextual en `ui/ContextMenu.tsx`.
+
+Teclado: `App.tsx` captura los caracteres `[0-9.,;-]` hacia el VCB y Enter llama a
+`toolManager.submitVCB`. Las teclas **no** se reenvían a `ModelingTool.onKeyDown` (está declarado
+pero no se usa). Formato de VCB habitual: `valor` o `valor;valor` (p. ej. `radio;segmentos`).
+
+## Convenciones
+
+- TypeScript estricto; vectores siempre como `Vec3` con los helpers de `math.ts` (no Three.js en
+  `engine/`). Tolerancia geométrica: `EPS` de `math.ts`.
+- Textos visibles al usuario y nombres de tests en español.
+- Finales de línea mixtos: algunos archivos usan CRLF (`App.tsx`, `ViewportManager.ts`,
+  `ToolManager.ts`, `types.ts`). Respetar el estilo de cada archivo al editar.
+- Los tests del motor construyen geometría con `addPolygonFace` + `executePushPull` y validan
+  sólidos cerrados, orientación hacia fuera y volumen (teorema de la divergencia); ver
+  `__tests__/orientation.test.ts` y `__tests__/chamfer.test.ts` para los helpers.
+- Tras un cambio visible, verificar en la vista previa (`web`): dibujar con R (rectángulo, dos
+  clics) y P (empujar/tirar), con movimientos de ratón entre clics porque las herramientas
+  calculan en `pointermove`.

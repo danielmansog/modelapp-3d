@@ -210,4 +210,95 @@ describe('Chaflán y redondeo de aristas', () => {
     // Concave chamfer adds material: 0.25²/2 · 2
     expect(volume(model)).toBeCloseTo(6 + 0.0625, 6);
   });
+
+  describe('esquinas con un bisel previo (unión en inglete)', () => {
+    /** Volume from stored normals; equals volume() only when every face points outward. */
+    const outwardVolume = (model: BRepModel) => {
+      let v = 0;
+      for (const f of model.faces.values()) {
+        const p = model.vertices.get(f.outerLoop[0])!.p;
+        v += (dot3(p, f.normal) * model.computeFaceArea(f.id)) / 3;
+      }
+      return v;
+    };
+    const expectSound = (model: BRepModel) => {
+      expectClosed(model);
+      expect(outwardVolume(model)).toBeCloseTo(volume(model), 6);
+    };
+
+    it('redondea la arista de la base que llega a un redondeo existente (mismo radio)', () => {
+      const model = makeBox(2, 2, 2);
+      expect(executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: 0.4 }).success).toBe(true);
+      const res = executeChamfer(model, findEdge(model, [0, 0.4, 0], [0, 2, 0]), { mode: 'round', size: 0.4 });
+      expect(res.success).toBe(true);
+      // Same radius and segments: the two fillets meet exactly, no patch face
+      expect(res.faceIds.length).toBe(8);
+      expect(model.faces.size).toBe(6 + 8 + 8);
+      expectSound(model);
+      // Miter: shared profile lies on the diagonal plane x = y through the corner
+      for (const fid of res.faceIds) {
+        for (const vid of model.faces.get(fid)!.outerLoop) {
+          const p = model.vertices.get(vid)!.p;
+          if (p.y < 0.4 + 1e-9 && p.x < 0.4 + 1e-9) expect(p.x).toBeCloseTo(p.y, 6);
+        }
+      }
+    });
+
+    it('dos chaflanes iguales en aristas contiguas dan el volumen exacto', () => {
+      const model = makeBox(2, 2, 2);
+      executeChamfer(model, findEdge(model, [0, 0, 2], [2, 0, 2]), { mode: 'flat', size: 0.5 });
+      const res = executeChamfer(model, findEdge(model, [0, 0.5, 2], [0, 2, 2]), { mode: 'flat', size: 0.5 });
+      expect(res.success).toBe(true);
+      expectSound(model);
+      // 8 − 2·(0.5²/2·2) + overlap (0.5³/3)
+      expect(volume(model)).toBeCloseTo(8 - 0.5 + 0.125 / 3, 6);
+    });
+
+    it('cierra el hueco con una cara de inglete cuando las medidas son distintas', () => {
+      for (const [mode, size] of [
+        ['round', 0.2],
+        ['round', 0.6],
+        ['flat', 0.6],
+      ] as const) {
+        const model = makeBox(2, 2, 2);
+        executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: 0.4 });
+        const res = executeChamfer(model, findEdge(model, [0, 0.4, 0], [0, 2, 0]), { mode, size });
+        expect(res.success, `${mode} ${size}`).toBe(true);
+        expectSound(model);
+      }
+    });
+
+    it('redondea las cuatro aristas de la base y las cuatro verticales... salvo la tercera de cada esquina', () => {
+      const model = makeBox(2, 2, 2);
+      const r = 0.3;
+      expect(executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: r }).success).toBe(true);
+      expect(executeChamfer(model, findEdge(model, [2, r, 0], [2, 2, 0]), { mode: 'round', size: r }).success).toBe(true);
+      expect(executeChamfer(model, findEdge(model, [0, r, 0], [0, 2, 0]), { mode: 'round', size: r }).success).toBe(true);
+      expect(executeChamfer(model, findEdge(model, [r, 2, 0], [2 - r, 2, 0]), { mode: 'round', size: r }).success).toBe(true);
+      expectSound(model);
+
+      // A vertical edge now ends where two fillets already meet: three bevels in one corner
+      const before = model.faces.size;
+      const third = executeChamfer(model, findEdge(model, [0, 0, r], [0, 0, 2]), { mode: 'round', size: r });
+      expect(third.success).toBe(false);
+      expect(third.reason).toMatch(/varios biseles/);
+      expect(model.faces.size).toBe(before);
+    });
+
+    it('una arista vertical sobre un redondeo de la base también se une en inglete', () => {
+      const model = makeBox(2, 2, 2);
+      executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: 0.4 });
+      const res = executeChamfer(model, findEdge(model, [0, 0, 0.4], [0, 0, 2]), { mode: 'round', size: 0.4 });
+      expect(res.success).toBe(true);
+      expectSound(model);
+    });
+
+    it('rechaza combinaciones cuyos perfiles se cruzarían en la esquina', () => {
+      const model = makeBox(2, 2, 2);
+      executeChamfer(model, findEdge(model, [0, 0, 0], [2, 0, 0]), { mode: 'round', size: 0.4 });
+      const res = planChamfer(model, findEdge(model, [0, 0.4, 0], [0, 2, 0]), { mode: 'flat', size: 0.3 });
+      expect(res.ok).toBe(false);
+    });
+  });
 });
+

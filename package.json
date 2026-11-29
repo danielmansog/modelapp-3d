@@ -2,6 +2,7 @@
   "name": "modelapp-3d",
   "version": "1.0.0",
   "description": "Aplicación de modelado 3D para Windows estilo SketchUp",
+  "author": "ModelApp",
   "main": "electron/main.cjs",
   "scripts": {
     "dev:web": "vite",
@@ -44,6 +45,7 @@
       "electron/**/*"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "portable"
@@ -51,6 +53,8 @@
     },
     "nsis": {
       "oneClick": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "allowToChangeInstallationDirectory": true
     }
   }
