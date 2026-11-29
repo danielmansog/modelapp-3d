@@ -7,6 +7,24 @@ y los mensajes al usuario están en **español**; los identificadores de código
 > Mantén este archivo al día: si añades un módulo, una herramienta o cambias una invariante del
 > modelo, actualiza la sección correspondiente en el mismo cambio.
 
+## Flujo de trabajo: commit tras cada cambio (obligatorio)
+
+Todo cambio en el proyecto (código, configuración, tests, documentación, iconos…) se cierra
+**siempre con un commit automático**, sin esperar a que se pida:
+
+1. Termina el cambio y verifica: `npx tsc --noEmit -p .` y `npm test` deben pasar (si el cambio
+   es visible, compruébalo también en la vista previa).
+2. Haz el commit justo después, uno por cambio lógico (no acumules trabajo sin confirmar).
+3. Mensaje en español y descriptivo:
+   - Título corto en imperativo o nominal que diga qué cambia (≤ 72 caracteres).
+   - Línea en blanco y cuerpo con qué se ha hecho, por qué y cualquier limitación o efecto
+     secundario relevante.
+4. Incluye solo los archivos de ese cambio. Si hay cambios ajenos sin confirmar (de otra sesión
+   o del usuario), no los mezcles: avisa y pregunta.
+5. No se confirman artefactos generados (`dist/`, `release/`, `node_modules/`) ni secretos.
+6. Trabaja en una rama de funcionalidad, no directamente en `main`. No hagas `push` ni fusiones
+   sin que se pida.
+
 ## Comandos
 
 | Tarea | Comando |
@@ -41,8 +59,10 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   pushPull.ts        Empujar/Tirar: deslizamiento puro, extrusión, perforación pasante
   offset.ts          Equidistancia en una cara
   chamfer.ts         Chaflán recto y redondeado de una arista entre dos caras. Si un extremo
-                     llega a un bisel previo (aristas `bevel`/`soft` como raíles) une ambos en
-                     inglete por el plano diagonal de la esquina; tres biseles en un vértice: no
+                     llega a un bisel previo (raíles con `bevel` = id de la operación) une ambos
+                     en inglete por el plano diagonal de la esquina. La tercera arista de una
+                     esquina recta con dos biseles iguales se remata con una esfera (o triángulo)
+                     y fuerza la misma medida (`plan.adjusted`)
   smoothing.ts       normales por vértice para caras con aristas `smooth`
   transforms.ts      mover / rotar / escalar / borrar selección
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
