@@ -23,6 +23,7 @@ import { MeasurementsBox } from './ui/MeasurementsBox';
 import { StatusBar } from './ui/StatusBar';
 import { SearchPalette } from './ui/SearchPalette';
 import { ContextMenu, ContextMenuState } from './ui/ContextMenu';
+import { UnsavedChangesDialog } from './ui/UnsavedChangesDialog';
 
 declare global {
   interface Window {
@@ -100,6 +101,7 @@ export const App: React.FC = () => {
   const [fileName, setFileName] = useState('Sin título');
   const [filePath, setFilePath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [newConfirmOpen, setNewConfirmOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [rev, setRev] = useState(0);
 
@@ -227,7 +229,7 @@ export const App: React.FC = () => {
     setRev((r) => r + 1);
   }, [styleState]);
 
-  const handleNew = useCallback(() => {
+  const startNewDocument = useCallback(() => {
     modelRef.current.clear();
     selectionRef.current.edges.clear();
     selectionRef.current.faces.clear();
@@ -244,6 +246,14 @@ export const App: React.FC = () => {
     viewportRef.current?.cameraController.setStandardView('iso', null);
     refreshView();
   }, [refreshView, syncWindowTitle]);
+
+  const handleNew = useCallback(() => {
+    if (dirty) {
+      setNewConfirmOpen(true);
+      return;
+    }
+    startNewDocument();
+  }, [dirty, startNewDocument]);
 
   const handleLoadPreset = useCallback(
     (id: PresetId) => {
@@ -315,7 +325,7 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     modelRef.current.units = units;
     const json = JSON.stringify(modelRef.current.serialize(), null, 2);
     if (window.electronAPI) {
@@ -325,11 +335,13 @@ export const App: React.FC = () => {
         setFileName(res.name);
         setDirty(false);
         syncWindowTitle(res.name, false);
+        return true;
       }
-    } else {
-      downloadBlob(json, `${fileName === 'Sin título' ? 'modelo' : fileName}.skm`);
-      setDirty(false);
+      return false;
     }
+    downloadBlob(json, `${fileName === 'Sin título' ? 'modelo' : fileName}.skm`);
+    setDirty(false);
+    return true;
   }, [fileName, filePath, syncWindowTitle, units]);
 
   const handleSaveAs = useCallback(async () => {
@@ -347,6 +359,20 @@ export const App: React.FC = () => {
       downloadBlob(json, 'modelo.skm');
     }
   }, [fileName, syncWindowTitle, units]);
+
+  const handleNewSave = useCallback(async () => {
+    const saved = await handleSave();
+    if (!saved) return; // El usuario canceló el diálogo de guardado.
+    setNewConfirmOpen(false);
+    startNewDocument();
+  }, [handleSave, startNewDocument]);
+
+  const handleNewDiscard = useCallback(() => {
+    setNewConfirmOpen(false);
+    startNewDocument();
+  }, [startNewDocument]);
+
+  const handleNewCancel = useCallback(() => setNewConfirmOpen(false), []);
 
   const handleExport = useCallback(async (fmt: 'obj' | 'stl' | 'glb') => {
     if (fmt === 'obj') {
@@ -904,6 +930,14 @@ export const App: React.FC = () => {
         onChamferEdge={() => selectTool('chamfer')}
         onFilletEdge={() => selectTool('fillet')}
         onZoomExtents={handleZoomExtents}
+      />
+
+      <UnsavedChangesDialog
+        open={newConfirmOpen}
+        fileName={fileName}
+        onSave={handleNewSave}
+        onDiscard={handleNewDiscard}
+        onCancel={handleNewCancel}
       />
     </div>
   );

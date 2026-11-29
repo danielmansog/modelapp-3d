@@ -79,7 +79,8 @@ src/viewport/
   ProceduralTextures.ts texturas procedurales de los materiales
   tools/             herramientas interactivas (ver abajo)
 src/ui/              componentes React: TopMenuBar, LeftToolbar, RightPanels, MeasurementsBox
-                     (VCB), StatusBar, SearchPalette (Ctrl+K), ContextMenu, Icons, toolCursors
+                     (VCB), StatusBar, SearchPalette (Ctrl+K), ContextMenu,
+                     UnsavedChangesDialog, Icons, toolCursors
 src/styles/app.css   estilos globales
 ```
 

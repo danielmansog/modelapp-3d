@@ -731,6 +731,82 @@ body,
   color: #64748B;
 }
 
+/* Unsaved Changes Dialog */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.25);
+  z-index: 180;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.unsaved-dialog {
+  width: 400px;
+  max-width: 92vw;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  padding: 18px 20px 16px;
+}
+
+.unsaved-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #0F172A;
+}
+
+.unsaved-dialog p {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #475569;
+  user-select: text;
+}
+
+.unsaved-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.unsaved-dialog-actions button {
+  padding: 6px 14px;
+  border: 1px solid #CBD5E1;
+  border-radius: 4px;
+  background: #FFFFFF;
+  color: #1E293B;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.unsaved-dialog-actions button:hover {
+  background: #F1F5F9;
+}
+
+.unsaved-dialog-actions button.danger {
+  color: #B91C1C;
+  border-color: #FCA5A5;
+}
+
+.unsaved-dialog-actions button.danger:hover {
+  background: #FEF2F2;
+}
+
+.unsaved-dialog-actions button.primary {
+  background: #0072CE;
+  border-color: #0072CE;
+  color: #FFFFFF;
+}
+
+.unsaved-dialog-actions button.primary:hover {
+  background: #005FA9;
+}
+
 /* Context Menu */
 .context-menu {
   position: fixed;
