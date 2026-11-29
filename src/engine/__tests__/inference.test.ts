@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { BRepModel } from '../model';
+import { CameraProjectionAdapter, runInference } from '../inference';
+import { dot3 } from '../math';
+
+const W = 100;
+const H = 100;
+const PX_PER_UNIT = 20;
+
+/**
+ * Cámara ortográfica que mira desde +X hacia el origen: las caras del plano
+ * YZ (normal ±X) se ven de frente. Permite comprobar la normal devuelta por
+ * las inferencias sin depender de Three.js.
+ */
+const camera: CameraProjectionAdapter = {
+  projectToScreen(p) {
+    return {
+      x: W / 2 + p.y * PX_PER_UNIT,
+      y: H / 2 - p.z * PX_PER_UNIT,
+      visible: true,
+    };
+  },
+  rayFromNDC(ndcX, ndcY) {
+    const sx = ((ndcX + 1) * 0.5) * W;
+    const sy = ((1 - ndcY) * 0.5) * H;
+    return {
+      origin: { x: 10, y: (sx - W / 2) / PX_PER_UNIT, z: (H / 2 - sy) / PX_PER_UNIT },
+      dir: { x: -1, y: 0, z: 0 },
+    };
+  },
+};
+
+/** NDC del píxel (sx, sy). */
+function ndcFromScreen(sx: number, sy: number): { ndcX: number; ndcY: number } {
+  return {
+    ndcX: (sx / W) * 2 - 1,
+    ndcY: -(sy / H) * 2 + 1,
+  };
+}
+
+/** Cara vertical en el plano YZ: y de -2 a 2, z de -2 a 2 (normal +X). */
+function verticalFaceModel(): BRepModel {
+  const model = new BRepModel();
+  model.addPolygonFace([
+    { x: 0, y: -2, z: -2 },
+    { x: 0, y: 2, z: -2 },
+    { x: 0, y: 2, z: 2 },
+    { x: 0, y: -2, z: 2 },
+  ]);
+  return model;
+}
+
+function inferAt(model: BRepModel, sx: number, sy: number) {
+  const { ndcX, ndcY } = ndcFromScreen(sx, sy);
+  return runInference(ndcX, ndcY, W, H, camera, model);
+}
+
+describe('Inferencias sobre una cara vertical (plano verde-azul)', () => {
+  it('un enganche al vértice conserva la normal de la cara', () => {
+    const model = verticalFaceModel();
+    // Vértice (0, 2, 2) en pantalla (90, 10); se hace clic fuera de la cara.
+    const inf = inferAt(model, 94, 6);
+    expect(inf.type).toBe('endpoint');
+    expect(inf.normal).toBeDefined();
+    expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+
+  it('un enganche a la arista conserva la normal de la cara', () => {
+    const model = verticalFaceModel();
+    // Punto (0, 1, 2,2): fuera de la cara, a 4 px de su arista superior.
+    const inf = inferAt(model, 70, 6);
+    expect(inf.type).toBe('on_edge');
+    expect(inf.normal).toBeDefined();
+    expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+
+  it('el interior de la cara sigue devolviendo su normal', () => {
+    const model = verticalFaceModel();
+    const inf = inferAt(model, 70, 30);
+    expect(inf.type).toBe('on_face');
+    expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+});

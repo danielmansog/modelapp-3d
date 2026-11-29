@@ -1,5 +1,5 @@
 import { BRepModel } from './model';
-import { AxisLock, InferenceResult, Plane, Vec2, Vec3 } from './types';
+import { AxisLock, Face, InferenceResult, Plane, Vec2, Vec3 } from './types';
 import {
   add3,
   closestPointOnSegment3D,
@@ -57,6 +57,48 @@ export function runInference(
   let vcache: VertexScreenCache | null = null;
   const getCache = () => (vcache ??= new VertexScreenCache(model, project));
 
+  // Face under the cursor. Snaps to a vertex, an edge or an axis must keep
+  // reporting the plane of the face they belong to: otherwise drawing tools
+  // (rectangle, circle, arc…) fall back to the ground plane when the first
+  // click catches the edge of the very face the user is drawing on.
+  let faceUnderRayCache: ReturnType<typeof pickFaceAlongRay> | null = null;
+  let faceUnderRayComputed = false;
+  const getFaceUnderRay = (): ReturnType<typeof pickFaceAlongRay> => {
+    if (!faceUnderRayComputed) {
+      faceUnderRayComputed = true;
+      faceUnderRayCache = pickFaceAlongRay(ray.origin, ray.dir, model);
+    }
+    return faceUnderRayCache;
+  };
+  // Without a face under the cursor (silhouette, edge-on face…), pick the
+  // adjacent face that looks most towards the camera.
+  const bestFaceNormal = (faces: Face[]): Vec3 | undefined => {
+    let best: Face | null = null;
+    let bestDot = Infinity;
+    for (const face of faces) {
+      const d = dot3(face.normal, ray.dir);
+      if (d < bestDot) {
+        bestDot = d;
+        best = face;
+      }
+    }
+    return best?.normal;
+  };
+  const normalFromVertex = (vertexId: string): Vec3 | undefined => {
+    const under = getFaceUnderRay();
+    if (under) return under.normal;
+    const adjacent: Face[] = [];
+    for (const face of model.faces.values()) {
+      if (model.faceUsesVertex(face, vertexId)) adjacent.push(face);
+    }
+    return bestFaceNormal(adjacent);
+  };
+  const normalFromEdge = (edgeId: string): Vec3 | undefined => {
+    const under = getFaceUnderRay();
+    if (under) return under.normal;
+    return bestFaceNormal(model.getFacesForEdge(edgeId));
+  };
+
   // Helper: if axisLock is active relative to anchor, project any snapped candidate onto the locked axis line
   const applyAxisLock = (candidate: Vec3): Vec3 | null => {
     if (!options.axisLock || !options.anchor) return candidate;
@@ -94,6 +136,7 @@ export function runInference(
         entityId: bestEndpoint.id,
         axisOrigin: options.anchor,
         axisDir: axisVec(options.axisLock),
+        normal: normalFromVertex(bestEndpoint.id),
       };
     }
     return {
@@ -102,6 +145,7 @@ export function runInference(
       label: 'Punto final',
       color: '#16A34A',
       entityId: bestEndpoint.id,
+      normal: normalFromVertex(bestEndpoint.id),
     };
   }
 
@@ -158,6 +202,7 @@ export function runInference(
         edgeId: bestMid.edgeId,
         axisOrigin: options.anchor,
         axisDir: axisVec(options.axisLock),
+        normal: normalFromEdge(bestMid.edgeId),
       };
     }
     return {
@@ -166,6 +211,7 @@ export function runInference(
       label: bestMid.label,
       color: '#06B6D4',
       edgeId: bestMid.edgeId,
+      normal: normalFromEdge(bestMid.edgeId),
     };
   }
 
@@ -175,6 +221,7 @@ export function runInference(
       type: 'origin',
       label: 'Origen',
       color: '#16A34A',
+      normal: getFaceUnderRay()?.normal,
     };
   }
 
@@ -216,6 +263,7 @@ export function runInference(
           color: axisColor(options.axisLock),
           axisOrigin: options.anchor,
           axisDir: axisVec(options.axisLock),
+          normal: getFaceUnderRay()?.normal,
         };
       }
       return {
@@ -223,6 +271,7 @@ export function runInference(
         type: 'intersection',
         label: 'Intersección',
         color: '#111111',
+        normal: getFaceUnderRay()?.normal,
       };
     }
   }
@@ -243,6 +292,7 @@ export function runInference(
       color: axisColor(options.axisLock),
       axisOrigin: options.anchor,
       axisDir,
+      normal: getFaceUnderRay()?.normal,
     };
   }
 
@@ -280,6 +330,7 @@ export function runInference(
       label: 'En la línea guía',
       color: '#525252',
       entityId: bestGuide.id,
+      normal: getFaceUnderRay()?.normal,
     };
   }
 
@@ -290,16 +341,17 @@ export function runInference(
       label: 'En la arista',
       color: '#EF4444',
       edgeId: bestEdgeHit.edgeId,
+      normal: normalFromEdge(bestEdgeHit.edgeId),
     };
   }
 
   // 6. Check On Face (ray-plane intersection + 2D point-in-face)
-  const faceHit = pickFaceAlongRay(ray.origin, ray.dir, model);
+  const faceHit = getFaceUnderRay();
   if (faceHit) {
     // Check axis inference relative to anchor even when hovering on a face
     if (options.anchor) {
       const axisInf = checkAxisSnapFromPoint(faceHit.point, options.anchor, camera, viewportW, viewportH);
-      if (axisInf) return axisInf;
+      if (axisInf) return { ...axisInf, normal: faceHit.normal };
     }
     return {
       point: faceHit.point,
@@ -334,6 +386,7 @@ export function runInference(
         color: bestAxis.color,
         axisOrigin: options.anchor,
         axisDir: bestAxis.dir,
+        normal: getFaceUnderRay()?.normal,
       };
     }
 
@@ -357,6 +410,7 @@ export function runInference(
             color: '#D946EF',
             axisOrigin: options.anchor,
             axisDir: m.dir,
+            normal: getFaceUnderRay()?.normal,
           };
         }
       }
@@ -387,6 +441,7 @@ export function runInference(
         color: bestWorldAxis.color,
         axisOrigin: originPt,
         axisDir: bestWorldAxis.dir,
+        normal: getFaceUnderRay()?.normal,
       };
     }
   }
