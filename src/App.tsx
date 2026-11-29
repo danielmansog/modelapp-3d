@@ -55,6 +55,11 @@ declare global {
   }
 }
 
+type PendingDiscardAction =
+  | { type: 'new' }
+  | { type: 'preset'; id: PresetId }
+  | { type: 'open' };
+
 const DEFAULT_STYLE: ViewStyleState = {
   showAxes: true,
   showGrid: false,
@@ -106,7 +111,7 @@ export const App: React.FC = () => {
   const [fileName, setFileName] = useState('Sin título');
   const [filePath, setFilePath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [newConfirmOpen, setNewConfirmOpen] = useState(false);
+  const [pendingDiscard, setPendingDiscard] = useState<PendingDiscardAction | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [rev, setRev] = useState(0);
 
@@ -245,13 +250,13 @@ export const App: React.FC = () => {
 
   const handleNew = useCallback(() => {
     if (dirty) {
-      setNewConfirmOpen(true);
+      setPendingDiscard({ type: 'new' });
       return;
     }
     startNewDocument();
   }, [dirty, startNewDocument]);
 
-  const handleLoadPreset = useCallback(
+  const applyPreset = useCallback(
     (id: PresetId) => {
       const built = buildPresetModel(id);
       modelRef.current.deserialize(built.serialize());
@@ -270,7 +275,18 @@ export const App: React.FC = () => {
     [refreshView, syncWindowTitle]
   );
 
-  const handleOpen = useCallback(async () => {
+  const handleLoadPreset = useCallback(
+    (id: PresetId) => {
+      if (dirty) {
+        setPendingDiscard({ type: 'preset', id });
+        return;
+      }
+      applyPreset(id);
+    },
+    [applyPreset, dirty]
+  );
+
+  const openDocument = useCallback(async () => {
     if (window.electronAPI) {
       const res = await window.electronAPI.openFile();
       if (!res) return;
@@ -304,6 +320,14 @@ export const App: React.FC = () => {
       input.click();
     }
   }, [refreshView, syncWindowTitle]);
+
+  const handleOpen = useCallback(() => {
+    if (dirty) {
+      setPendingDiscard({ type: 'open' });
+      return;
+    }
+    void openDocument();
+  }, [dirty, openDocument]);
 
   const downloadBlob = (content: string | Blob, name: string) => {
     const blob = content instanceof Blob ? content : new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -350,19 +374,22 @@ export const App: React.FC = () => {
     }
   }, [fileName, syncWindowTitle, units]);
 
-  const handleNewSave = useCallback(async () => {
+  const runPendingDiscard = useCallback(() => {
+    const action = pendingDiscard;
+    setPendingDiscard(null);
+    if (!action) return;
+    if (action.type === 'new') startNewDocument();
+    else if (action.type === 'preset') applyPreset(action.id);
+    else void openDocument();
+  }, [applyPreset, openDocument, pendingDiscard, startNewDocument]);
+
+  const handleDiscardSave = useCallback(async () => {
     const saved = await handleSave();
     if (!saved) return; // El usuario canceló el diálogo de guardado.
-    setNewConfirmOpen(false);
-    startNewDocument();
-  }, [handleSave, startNewDocument]);
+    runPendingDiscard();
+  }, [handleSave, runPendingDiscard]);
 
-  const handleNewDiscard = useCallback(() => {
-    setNewConfirmOpen(false);
-    startNewDocument();
-  }, [startNewDocument]);
-
-  const handleNewCancel = useCallback(() => setNewConfirmOpen(false), []);
+  const handleDiscardCancel = useCallback(() => setPendingDiscard(null), []);
 
   const handleExport = useCallback(async (fmt: 'obj' | 'stl' | 'glb') => {
     if (fmt === 'obj') {
@@ -1057,11 +1084,11 @@ export const App: React.FC = () => {
       />
 
       <UnsavedChangesDialog
-        open={newConfirmOpen}
+        open={pendingDiscard !== null}
         fileName={fileName}
-        onSave={handleNewSave}
-        onDiscard={handleNewDiscard}
-        onCancel={handleNewCancel}
+        onSave={handleDiscardSave}
+        onDiscard={runPendingDiscard}
+        onCancel={handleDiscardCancel}
       />
     </div>
   );

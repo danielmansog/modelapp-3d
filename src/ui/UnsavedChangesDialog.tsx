@@ -38,7 +38,7 @@ export const UnsavedChangesDialog: React.FC<UnsavedChangesDialogProps> = ({
       <div className="unsaved-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-title">
         <h2 id="unsaved-title">¿Guardar los cambios?</h2>
         <p>
-          El modelo «{fileName}» tiene cambios sin guardar. Si creas uno nuevo, esos cambios se
+          El modelo «{fileName}» tiene cambios sin guardar. Si continúas, esos cambios se
           perderán.
         </p>
         <div className="unsaved-dialog-actions">
