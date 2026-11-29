@@ -1,0 +1,7 @@
+node_modules/
+dist/
+release/
+*.tsbuildinfo
+electron_err.txt
+*.log
+.claude/settings.local.json

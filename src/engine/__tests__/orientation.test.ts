@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { BRepModel } from '../model';
+import { executePushPull } from '../pushPull';
+import { executeChamfer } from '../chamfer';
+import { computePolygonNormal, dot3 } from '../math';
+
+function rect(model: BRepModel, x1: number, y1: number, x2: number, y2: number, z = 0) {
+  return model.addPolygonFace([
+    { x: x1, y: y1, z },
+    { x: x2, y: y1, z },
+    { x: x2, y: y2, z },
+    { x: x1, y: y2, z },
+  ])!;
+}
+
+/**
+ * Every face normal points out of the solid:
+ *  - outer loops are CCW w.r.t. the stored normal,
+ *  - neighbouring faces traverse each shared edge in opposite directions (consistent),
+ *  - and V = 1/3 Σ (p·n) A is positive and matches the expected volume.
+ */
+function expectOutward(model: BRepModel, expectedVolume: number) {
+  const directed = new Map<string, string>();
+  for (const f of model.faces.values()) {
+    const pts = f.outerLoop.map((id) => model.vertices.get(id)!.p);
+    expect(dot3(computePolygonNormal(pts), f.normal)).toBeGreaterThan(0.99);
+    for (const loop of [f.outerLoop, ...f.holes]) {
+      for (let i = 0; i < loop.length; i++) {
+        const k = `${loop[i]}>${loop[(i + 1) % loop.length]}`;
+        expect(directed.has(k), `arista recorrida dos veces en el mismo sentido (${f.id})`).toBe(false);
+        directed.set(k, f.id);
+      }
+    }
+  }
+  for (const k of directed.keys()) {
+    const [a, b] = k.split('>');
+    expect(directed.has(`${b}>${a}`), 'sólido abierto').toBe(true);
+  }
+  let v = 0;
+  for (const f of model.faces.values()) {
+    const p = model.vertices.get(f.outerLoop[0])!.p;
+    v += (dot3(p, f.normal) * model.computeFaceArea(f.id)) / 3;
+  }
+  expect(v).toBeCloseTo(expectedVolume, 6);
+}
+
+describe('Orientación de caras tras Empujar/Tirar', () => {
+  it('una caja extruida hacia arriba tiene todas las normales hacia fuera', () => {
+    const model = new BRepModel();
+    executePushPull(model, rect(model, 0, 0, 3, 2).id, 1.5);
+    expect(model.faces.size).toBe(6);
+    expectOutward(model, 9);
+  });
+
+  it('extruir hacia abajo también deja las normales hacia fuera', () => {
+    const model = new BRepModel();
+    executePushPull(model, rect(model, 0, 0, 2, 2).id, -1);
+    expect(model.faces.size).toBe(6);
+    expectOutward(model, 4);
+  });
+
+  it('un bolsillo hundido en la cara superior orienta paredes y fondo hacia el hueco', () => {
+    const model = new BRepModel();
+    const top = executePushPull(model, rect(model, 0, 0, 4, 4).id, 2).newFaceId!;
+    expect(top).toBeTruthy();
+    model.addEdgeLoop(
+      [
+        { x: 1, y: 1, z: 2 },
+        { x: 3, y: 1, z: 2 },
+        { x: 3, y: 3, z: 2 },
+        { x: 1, y: 3, z: 2 },
+      ],
+      true
+    );
+    const inner = Array.from(model.faces.values()).find(
+      (f) => Math.abs(model.computeFaceArea(f.id) - 4) < 1e-6 && f.normal.z > 0.99
+    )!;
+    executePushPull(model, inner.id, -0.5);
+    expectOutward(model, 32 - 2);
+  });
+
+  it('una cara con hueco extruida da paredes interiores hacia el hueco', () => {
+    const model = new BRepModel();
+    rect(model, 0, 0, 4, 4);
+    rect(model, 1, 1, 3, 3);
+    const ring = Array.from(model.faces.values()).find((f) => f.holes.length === 1)!;
+    // Remove the inner face so only the ring is extruded
+    for (const f of Array.from(model.faces.values())) if (f.id !== ring.id) model.faces.delete(f.id);
+    executePushPull(model, ring.id, 1);
+    expectOutward(model, 16 - 4);
+  });
+
+  it('subir una tapa existente y luego achaflanar mantiene todo hacia fuera', () => {
+    const model = new BRepModel();
+    const top = executePushPull(model, rect(model, 0, 0, 2, 2).id, 1).newFaceId!;
+    executePushPull(model, top, 1); // pure slide -> 2x2x2
+    expectOutward(model, 8);
+    const edge = Array.from(model.edges.values()).find((e) => {
+      const a = model.vertices.get(e.v1)!.p;
+      const b = model.vertices.get(e.v2)!.p;
+      return a.z === 2 && b.z === 2 && a.y === 0 && b.y === 0;
+    })!;
+    expect(executeChamfer(model, edge.id, { mode: 'flat', size: 0.5 }).success).toBe(true);
+    expectOutward(model, 8 - 0.25);
+  });
+});

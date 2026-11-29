@@ -1,0 +1,355 @@
+import React, { useState } from 'react';
+import { Palette, Info, Sliders, Camera, HelpCircle, X } from 'lucide-react';
+import { BUILTIN_MATERIALS, getMaterialDef } from '../engine/materials';
+import { BRepModel } from '../engine/model';
+import {
+  FaceDisplayMode,
+  SelectionState,
+  StandardView,
+  UnitType,
+  ViewStyleState,
+} from '../engine/types';
+import { formatArea, formatLength } from '../engine/math';
+
+export type RightPanelTab = 'materials' | 'info' | 'styles' | 'views' | 'help' | null;
+
+interface RightPanelsProps {
+  activeTab: RightPanelTab;
+  onChangeTab: (tab: RightPanelTab) => void;
+  activeMaterialId: string;
+  onSelectMaterial: (matId: string) => void;
+  onCreateCustomColor: (hex: string) => void;
+  model: BRepModel;
+  selection: SelectionState;
+  units: UnitType;
+  styleState: ViewStyleState;
+  isPerspective: boolean;
+  onUpdateStyle: (patch: Partial<ViewStyleState>) => void;
+  onSetView: (view: StandardView) => void;
+  onTogglePerspective: () => void;
+  onZoomExtents: () => void;
+  onReverseSelectedFaces: () => void;
+}
+
+export const RightPanels: React.FC<RightPanelsProps> = ({
+  activeTab,
+  onChangeTab,
+  activeMaterialId,
+  onSelectMaterial,
+  onCreateCustomColor,
+  model,
+  selection,
+  units,
+  styleState,
+  isPerspective,
+  onUpdateStyle,
+  onSetView,
+  onTogglePerspective,
+  onZoomExtents,
+  onReverseSelectedFaces,
+}) => {
+  const [matCategory, setMatCategory] = useState<string>('Todos');
+  const [customHex, setCustomHex] = useState('#3B82F6');
+
+  const toggle = (tab: Exclude<RightPanelTab, null>) => {
+    onChangeTab(activeTab === tab ? null : tab);
+  };
+
+  const categories = ['Todos', 'Colores', 'Madera', 'Piedra y Ladrillo', 'Metal y Vidrio', 'Superficies'];
+  const allMats = [...BUILTIN_MATERIALS, ...Array.from(model.customMaterials.values())];
+  const visibleMats =
+    matCategory === 'Todos' ? allMats : allMats.filter((m) => m.category === matCategory);
+
+  // Compute selection info
+  let infoTitle = 'Ninguna entidad seleccionada';
+  let infoDetails: { k: string; v: string }[] = [
+    { k: 'Vértices totales', v: String(model.vertices.size) },
+    { k: 'Aristas totales', v: String(model.edges.size) },
+    { k: 'Caras totales', v: String(model.faces.size) },
+  ];
+
+  if (selection.faces.size === 1 && selection.edges.size === 0) {
+    const fId = Array.from(selection.faces)[0];
+    const f = model.faces.get(fId);
+    if (f) {
+      infoTitle = 'Cara (1)';
+      const mat = getMaterialDef(f.frontMaterial, model.customMaterials);
+      infoDetails = [
+        { k: 'Área', v: formatArea(model.computeFaceArea(fId), units) },
+        { k: 'Material frente', v: mat.name },
+        { k: 'Huecos internos', v: String(f.holes.length) },
+        {
+          k: 'Normal',
+          v: `(${f.normal.x.toFixed(2)}, ${f.normal.y.toFixed(2)}, ${f.normal.z.toFixed(2)})`,
+        },
+      ];
+    }
+  } else if (selection.edges.size === 1 && selection.faces.size === 0) {
+    const eId = Array.from(selection.edges)[0];
+    infoTitle = 'Arista (1)';
+    infoDetails = [
+      { k: 'Longitud', v: formatLength(model.computeEdgeLength(eId), units) },
+      { k: 'Caras unidas', v: String(model.getFacesForEdge(eId).length) },
+    ];
+  } else if (selection.faces.size > 0 || selection.edges.size > 0) {
+    infoTitle = 'Selección múltiple';
+    let totalArea = 0;
+    for (const fId of selection.faces) totalArea += model.computeFaceArea(fId);
+    let totalLen = 0;
+    for (const eId of selection.edges) totalLen += model.computeEdgeLength(eId);
+    infoDetails = [
+      { k: 'Caras', v: String(selection.faces.size) },
+      { k: 'Aristas', v: String(selection.edges.size) },
+      ...(selection.faces.size > 0 ? [{ k: 'Área acumulada', v: formatArea(totalArea, units) }] : []),
+      ...(selection.edges.size > 0 ? [{ k: 'Longitud acumulada', v: formatLength(totalLen, units) }] : []),
+    ];
+  }
+
+  return (
+    <div className="right-dock-wrap">
+      {activeTab && (
+        <aside className="right-tray">
+          <div className="tray-header">
+            <span>
+              {activeTab === 'materials' && 'Materiales'}
+              {activeTab === 'info' && 'Información de entidad'}
+              {activeTab === 'styles' && 'Estilos y Sombras'}
+              {activeTab === 'views' && 'Vistas de Cámara'}
+              {activeTab === 'help' && 'Atajos de Teclado'}
+            </span>
+            <button type="button" className="tray-close" onClick={() => onChangeTab(null)}>
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="tray-body">
+            {activeTab === 'materials' && (
+              <>
+                <select
+                  className="tray-select"
+                  value={matCategory}
+                  onChange={(e) => setMatCategory(e.target.value)}
+                >
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <div className="mat-grid">
+                  {visibleMats.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`mat-swatch ${activeMaterialId === m.id ? 'active' : ''}`}
+                      onClick={() => onSelectMaterial(m.id)}
+                      title={m.name}
+                    >
+                      <span
+                        className="mat-color-box"
+                        style={{
+                          background: m.color,
+                          opacity: m.opacity ?? 1,
+                        }}
+                      />
+                      <span className="mat-name">{m.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="custom-color-row">
+                  <input
+                    type="color"
+                    value={customHex}
+                    onChange={(e) => setCustomHex(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tray-btn"
+                    onClick={() => onCreateCustomColor(customHex)}
+                  >
+                    Añadir color
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeTab === 'info' && (
+              <div className="info-list">
+                <div className="info-title">{infoTitle}</div>
+                {infoDetails.map((row) => (
+                  <div key={row.k} className="info-row">
+                    <span>{row.k}</span>
+                    <strong>{row.v}</strong>
+                  </div>
+                ))}
+                {selection.faces.size > 0 && (
+                  <button type="button" className="tray-btn" onClick={onReverseSelectedFaces}>
+                    Invertir caras seleccionadas
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'styles' && (
+              <div className="styles-panel">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={styleState.showAxes}
+                    onChange={(e) => onUpdateStyle({ showAxes: e.target.checked })}
+                  />
+                  Mostrar ejes (X, Y, Z)
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={styleState.showGrid}
+                    onChange={(e) => onUpdateStyle({ showGrid: e.target.checked })}
+                  />
+                  Rejilla en suelo
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={styleState.showShadows}
+                    onChange={(e) => onUpdateStyle({ showShadows: e.target.checked })}
+                  />
+                  Sombras solares
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={styleState.showProfiles}
+                    onChange={(e) => onUpdateStyle({ showProfiles: e.target.checked })}
+                  />
+                  Perfiles marcados
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={styleState.xray}
+                    onChange={(e) => onUpdateStyle({ xray: e.target.checked })}
+                  />
+                  Rayos X (transparencia)
+                </label>
+
+                <div className="tray-sublabel">Modo de visualización</div>
+                <select
+                  className="tray-select"
+                  value={styleState.faceMode}
+                  onChange={(e) => onUpdateStyle({ faceMode: e.target.value as FaceDisplayMode })}
+                >
+                  <option value="shaded_textures">Sombreado con texturas</option>
+                  <option value="shaded">Sombreado simple</option>
+                  <option value="monochrome">Monocromo</option>
+                  <option value="wireframe">Alambre</option>
+                </select>
+
+                <div className="tray-sublabel">Azimut solar ({styleState.sunAzimuth}°)</div>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  value={styleState.sunAzimuth}
+                  onChange={(e) => onUpdateStyle({ sunAzimuth: Number(e.target.value) })}
+                />
+                <div className="tray-sublabel">Elevación solar ({styleState.sunElevation}°)</div>
+                <input
+                  type="range"
+                  min={10}
+                  max={85}
+                  value={styleState.sunElevation}
+                  onChange={(e) => onUpdateStyle({ sunElevation: Number(e.target.value) })}
+                />
+              </div>
+            )}
+
+            {activeTab === 'views' && (
+              <div className="views-panel">
+                <div className="views-grid">
+                  <button type="button" className="tray-btn" onClick={() => onSetView('iso')}>Isométrica</button>
+                  <button type="button" className="tray-btn" onClick={() => onSetView('top')}>Planta</button>
+                  <button type="button" className="tray-btn" onClick={() => onSetView('front')}>Frontal</button>
+                  <button type="button" className="tray-btn" onClick={() => onSetView('back')}>Posterior</button>
+                  <button type="button" className="tray-btn" onClick={() => onSetView('left')}>Izquierda</button>
+                  <button type="button" className="tray-btn" onClick={() => onSetView('right')}>Derecha</button>
+                </div>
+                <button type="button" className="tray-btn" onClick={onZoomExtents}>
+                  Zoom Extensión (Ver todo)
+                </button>
+                <button type="button" className="tray-btn" onClick={onTogglePerspective}>
+                  Cámara: {isPerspective ? 'Perspectiva' : 'Paralela'}
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'help' && (
+              <div className="help-shortcuts">
+                <div><kbd>Espacio</kbd> Seleccionar</div>
+                <div><kbd>E</kbd> Borrar</div>
+                <div><kbd>L</kbd> Línea / Lápiz</div>
+                <div><kbd>R</kbd> Rectángulo</div>
+                <div><kbd>P</kbd> Empujar / Tirar</div>
+                <div><kbd>F</kbd> Equidistancia</div>
+                <div><kbd>M</kbd> Mover (Ctrl: Copiar)</div>
+                <div><kbd>Q</kbd> Rotar</div>
+                <div><kbd>S</kbd> Escalar</div>
+                <div><kbd>C</kbd> Círculo</div>
+                <div><kbd>A</kbd> Arco</div>
+                <div><kbd>B</kbd> Pintar</div>
+                <div><kbd>T</kbd> Medir / Guía</div>
+                <div><kbd>O</kbd> Orbitar (o botón central)</div>
+                <div><kbd>H</kbd> Desplazar (o Shift+central)</div>
+                <div><kbd>← ↑ →</kbd> Bloquear eje Y / Z / X</div>
+                <div><kbd>Ctrl+K</kbd> Buscar comando</div>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      <div className="right-rail">
+        <button
+          type="button"
+          className={`rail-btn ${activeTab === 'materials' ? 'active' : ''}`}
+          onClick={() => toggle('materials')}
+          title="Materiales"
+        >
+          <Palette size={17} />
+        </button>
+        <button
+          type="button"
+          className={`rail-btn ${activeTab === 'info' ? 'active' : ''}`}
+          onClick={() => toggle('info')}
+          title="Información de entidad"
+        >
+          <Info size={17} />
+        </button>
+        <button
+          type="button"
+          className={`rail-btn ${activeTab === 'styles' ? 'active' : ''}`}
+          onClick={() => toggle('styles')}
+          title="Estilos y Sombras"
+        >
+          <Sliders size={17} />
+        </button>
+        <button
+          type="button"
+          className={`rail-btn ${activeTab === 'views' ? 'active' : ''}`}
+          onClick={() => toggle('views')}
+          title="Vistas de Cámara"
+        >
+          <Camera size={17} />
+        </button>
+        <button
+          type="button"
+          className={`rail-btn ${activeTab === 'help' ? 'active' : ''}`}
+          onClick={() => toggle('help')}
+          title="Atajos de teclado"
+        >
+          <HelpCircle size={17} />
+        </button>
+      </div>
+    </div>
+  );
+};
