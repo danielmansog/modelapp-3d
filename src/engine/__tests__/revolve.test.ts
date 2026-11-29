@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BRepModel } from '../model';
-import { profilesFromFaces, revolveProfiles } from '../revolve';
+import { buildRevolveMesh, profilesFromFaces, revolveAxisProblem, revolveProfiles } from '../revolve';
 import { computePolygonNormal, dot3 } from '../math';
 import { Vec3 } from '../types';
 
@@ -254,5 +254,89 @@ describe('Figuras de revolución', () => {
     const group = Array.from(model.groups.values())[0];
     expect(group).toBeDefined();
     expect(result!.faceIds.every((id) => group.faceIds.includes(id))).toBe(true);
+  });
+
+  it('una vuelta completa apoyada en el eje no deja aristas sueltas sobre el eje', () => {
+    const model = new BRepModel();
+    const source = rectXZ(model, 0, 1, 0, 1);
+    revolveProfiles(
+      model,
+      profilesFromFaces(model, [source.id]),
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 1 },
+      Math.PI * 2,
+      24
+    );
+
+    for (const edge of model.edges.values()) {
+      expect(model.getFacesForEdge(edge.id).length, `arista suelta ${edge.id}`).toBeGreaterThan(0);
+    }
+    expect(expectSolid(model)).toBeCloseTo(fullAnnulusVolume(24, 0, 1, 1), 6);
+  });
+
+  it('rechaza un perfil que cruza el eje sin tocar el modelo', () => {
+    const model = new BRepModel();
+    const source = rectXZ(model, -1, 2, 0, 1);
+    const profiles = profilesFromFaces(model, [source.id]);
+    const origin = { x: 0, y: 0, z: 0 };
+    const axis = { x: 0, y: 0, z: 1 };
+
+    expect(revolveAxisProblem(profiles[0], origin, axis)).toMatch(/cruza el eje/);
+    expect(revolveProfiles(model, profiles, origin, axis, Math.PI * 2, 16)).toBeNull();
+    expect(model.faces.size).toBe(1);
+    expect(model.faces.has(source.id)).toBe(true);
+  });
+
+  it('rechaza un eje perpendicular al plano del perfil', () => {
+    const model = new BRepModel();
+    const source = rectXZ(model, 1, 2, 0, 1);
+    const profiles = profilesFromFaces(model, [source.id]);
+    const origin = { x: 0, y: 0, z: 0 };
+    const axis = { x: 0, y: 1, z: 0 };
+
+    expect(revolveAxisProblem(profiles[0], origin, axis)).toMatch(/perpendicular/);
+    expect(buildRevolveMesh(profiles[0], origin, axis, Math.PI * 2, 16)).toBeNull();
+  });
+
+  it('acepta un eje que no está en el plano del perfil si no lo atraviesa', () => {
+    const model = new BRepModel();
+    const source = rectXZ(model, 1, 2, 0, 1);
+    const profiles = profilesFromFaces(model, [source.id]);
+    const origin = { x: 0, y: 0.5, z: 0 };
+    const axis = { x: 0, y: 0, z: 1 };
+
+    expect(revolveAxisProblem(profiles[0], origin, axis)).toBeNull();
+    expect(revolveProfiles(model, profiles, origin, axis, Math.PI / 2, 8)).not.toBeNull();
+    expectSolid(model);
+  });
+
+  it('con pocos segmentos deja facetada la superficie lateral pero oculta las coronas planas', () => {
+    const model = new BRepModel();
+    const source = rectXZ(model, 1, 2, 0, 1);
+    revolveProfiles(
+      model,
+      profilesFromFaces(model, [source.id]),
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 1 },
+      Math.PI * 2,
+      4
+    );
+
+    const meridians = Array.from(model.edges.values()).filter((e) => {
+      const a = model.vertices.get(e.v1)!.p;
+      const b = model.vertices.get(e.v2)!.p;
+      // Uniones entre bandas: aristas del perfil girado, en un plano que contiene al eje.
+      return Math.abs(a.x * b.y - a.y * b.x) < 1e-9 && (a.x * b.x + a.y * b.y) > 0;
+    });
+    const vertical = meridians.filter((e) => {
+      const a = model.vertices.get(e.v1)!.p;
+      const b = model.vertices.get(e.v2)!.p;
+      return Math.abs(a.z - b.z) > 1e-9;
+    });
+    const flat = meridians.filter((e) => !vertical.includes(e));
+    expect(vertical.length).toBe(8);
+    expect(flat.length).toBe(8);
+    expect(vertical.every((e) => !e.soft)).toBe(true);
+    expect(flat.every((e) => e.soft)).toBe(true);
   });
 });

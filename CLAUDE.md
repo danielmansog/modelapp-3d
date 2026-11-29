@@ -65,7 +65,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      y fuerza la misma medida (`plan.adjusted`)
   smoothing.ts       normales por vértice para caras con aristas `smooth`
   revolve.ts         revolución de una cara alrededor de un eje (360° o parcial con tapas),
-                     sustituye el perfil y suelda los anillos
+                     sustituye el perfil y suelda los anillos. `revolveAxisProblem` rechaza
+                     perfiles que cruzan el eje o ejes perpendiculares al perfil
   transforms.ts      mover / rotar / escalar / borrar selección
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)

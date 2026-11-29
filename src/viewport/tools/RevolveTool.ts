@@ -16,6 +16,7 @@ import {
   RevolveProfile,
   buildRevolveMesh,
   profileFromFace,
+  revolveAxisProblem,
   revolveProfiles,
 } from '../../engine/revolve';
 import {
@@ -32,6 +33,17 @@ type Stage = 'profile' | 'axisStart' | 'axisEnd' | 'angle';
 const DEFAULT_SEGMENTS = 32;
 const PREVIEW_COLOR = '#2563EB';
 const AXIS_COLOR = '#DC2626';
+
+/**
+ * Inferencias de punto preciso: un clic sobre ellas fija un extremo del eje.
+ * El punto medio no cuenta: hacer clic en mitad de una arista la elige como eje.
+ */
+const POINT_INFERENCES = new Set<InferenceResult['type']>([
+  'origin',
+  'endpoint',
+  'intersection',
+  'guide',
+]);
 
 export class RevolveTool implements ModelingTool {
   id = 'revolve' as const;
@@ -126,6 +138,15 @@ export class RevolveTool implements ModelingTool {
   }
 
   private setAxis(ctx: ToolContext, origin: Vec3, dir: Vec3): void {
+    const problem = this.profile ? revolveAxisProblem(this.profile, origin, dir) : null;
+    if (problem) {
+      this.axisOrigin = null;
+      this.axisDir = null;
+      this.referenceDir = null;
+      this.stage = 'axisStart';
+      ctx.callbacks.onStatusChange(`${problem} Elige otro eje.`);
+      return;
+    }
     this.axisOrigin = { ...origin };
     this.axisDir = normalize3(dir);
     this.angleDeg = 360;
@@ -154,16 +175,30 @@ export class RevolveTool implements ModelingTool {
     }
   }
 
+  /**
+   * Arista que se usará como eje al hacer clic. Si la inferencia engancha un
+   * punto preciso (vértice, punto medio…) el clic fija un extremo del eje en
+   * lugar de tomar la arista. Las aristas ocultas o suavizadas no cuentan.
+   */
   private pickAxisEdge(
     ctx: ToolContext,
     e: PointerEvent,
+    inf: InferenceResult,
     ndcX: number,
     ndcY: number
-  ): string | null {
+  ): { a: Vec3; b: Vec3 } | null {
+    if (POINT_INFERENCES.has(inf.type)) return null;
     const rect = ctx.viewport.container.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    return pickEdgeNearScreen(ctx, sx, sy, ndcX, ndcY, 11);
+    const edgeId = pickEdgeNearScreen(ctx, sx, sy, ndcX, ndcY, 11);
+    if (!edgeId) return null;
+    const edge = ctx.model.edges.get(edgeId);
+    if (!edge || edge.soft || ctx.model.isEntityHidden({ edgeId })) return null;
+    const a = ctx.model.vertices.get(edge.v1)?.p;
+    const b = ctx.model.vertices.get(edge.v2)?.p;
+    if (!a || !b || dist3(a, b) <= 1e-5) return null;
+    return { a, b };
   }
 
   private cursorAngleDeg(ctx: ToolContext, ndcX: number, ndcY: number): number | null {
@@ -270,15 +305,10 @@ export class RevolveTool implements ModelingTool {
     }
 
     if (this.stage === 'axisStart') {
-      const edgeId = this.pickAxisEdge(ctx, e, ndcX, ndcY);
-      if (edgeId) {
-        const edge = ctx.model.edges.get(edgeId);
-        const p1 = edge ? ctx.model.vertices.get(edge.v1)?.p : undefined;
-        const p2 = edge ? ctx.model.vertices.get(edge.v2)?.p : undefined;
-        if (p1 && p2 && dist3(p1, p2) > 1e-5) {
-          this.setAxis(ctx, p1, sub3(p2, p1));
-          return;
-        }
+      const axisEdge = this.pickAxisEdge(ctx, e, inf, ndcX, ndcY);
+      if (axisEdge) {
+        this.setAxis(ctx, axisEdge.a, sub3(axisEdge.b, axisEdge.a));
+        return;
       }
       this.axisOrigin = { ...inf.point };
       this.axisDir = null;
@@ -331,14 +361,9 @@ export class RevolveTool implements ModelingTool {
     this.addProfilePreview(overlay);
 
     if (this.stage === 'axisStart') {
-      const edgeId = this.pickAxisEdge(ctx, e, ndcX, ndcY);
-      if (edgeId) {
-        const edge = ctx.model.edges.get(edgeId);
-        const p1 = edge ? ctx.model.vertices.get(edge.v1)?.p : undefined;
-        const p2 = edge ? ctx.model.vertices.get(edge.v2)?.p : undefined;
-        if (p1 && p2) {
-          this.addAxisLine(overlay, p1, normalize3(sub3(p2, p1)), true);
-        }
+      const axisEdge = this.pickAxisEdge(ctx, e, inf, ndcX, ndcY);
+      if (axisEdge) {
+        this.addAxisLine(overlay, axisEdge.a, normalize3(sub3(axisEdge.b, axisEdge.a)), true);
       }
     } else if (this.stage === 'axisEnd' && this.axisOrigin) {
       const dir = normalize3(sub3(inf.point, this.axisOrigin));
@@ -388,21 +413,40 @@ export class RevolveTool implements ModelingTool {
     if (!this.profile || !this.axisOrigin || !this.axisDir) return false;
 
     // "ángulo" o "ángulo;lados". La coma se acepta como separador decimal.
+    // ";lados" cambia solo los lados y deja la operación abierta.
     const [rawAngle, rawSegments] = raw.trim().split(';');
-    const angle = parseFloat(rawAngle.trim().replace(',', '.'));
-    if (!Number.isFinite(angle) || Math.abs(angle) < 1e-4) return false;
-
     if (rawSegments !== undefined) {
       const n = parseInt(rawSegments.trim(), 10);
       if (Number.isFinite(n)) {
         this.segments = Math.max(3, Math.min(256, n));
+      } else if (rawAngle.trim() === '') {
+        return false;
       }
     }
+    if (rawAngle.trim() === '' && rawSegments !== undefined) {
+      this.showAnglePreview(ctx);
+      ctx.callbacks.onStatusChange(
+        `${this.segments} lados. Clic o arrastra para el ángulo, o escribe grados + Enter.`
+      );
+      return true;
+    }
+
+    const angle = parseFloat(rawAngle.trim().replace(',', '.'));
+    if (!Number.isFinite(angle) || Math.abs(angle) < 1e-4) return false;
 
     this.angleDeg = Math.max(-360, Math.min(360, angle));
     this.releasePointerCapture(ctx);
     this.commit(ctx);
     return true;
+  }
+
+  private showAnglePreview(ctx: ToolContext): void {
+    if (!this.profile || !this.axisOrigin || !this.axisDir) return;
+    const overlay = createEmptyOverlay();
+    this.addProfilePreview(overlay);
+    this.addAxisLine(overlay, this.axisOrigin, this.axisDir, true);
+    if (Math.abs(this.angleDeg) > 0.05) this.addMeshPreview(overlay, this.profile);
+    ctx.setOverlay(overlay);
   }
 
   private commit(ctx: ToolContext): void {

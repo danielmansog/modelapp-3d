@@ -73,36 +73,53 @@ function jointSmooth(loop: Vec3[]): boolean[] {
   return flags;
 }
 
+/**
+ * Limpia un bucle de vértices quitando puntos repetidos y devuelve también el
+ * flag `smooth` de cada arista i→i+1 del bucle resultante, de modo que ambos
+ * arrays queden alineados aunque se descarte algún punto.
+ */
+function loopWithSmooth(
+  model: BRepModel,
+  ids: string[]
+): { points: Vec3[]; smooth: boolean[] } {
+  const keptIds: string[] = [];
+  const points: Vec3[] = [];
+  for (const id of ids) {
+    const p = model.vertices.get(id)?.p;
+    if (!p) continue;
+    if (points.length === 0 || dist3(points[points.length - 1], p) > EPS) {
+      keptIds.push(id);
+      points.push({ x: p.x, y: p.y, z: p.z });
+    }
+  }
+  if (points.length > 1 && dist3(points[0], points[points.length - 1]) <= EPS) {
+    points.pop();
+    keptIds.pop();
+  }
+  const smooth = keptIds.map((id, i) => {
+    const e = model.findEdgeBetween(id, keptIds[(i + 1) % keptIds.length]);
+    return Boolean(e?.smooth);
+  });
+  return { points, smooth };
+}
+
 export function profileFromFace(model: BRepModel, faceId: string): RevolveProfile | null {
   const face = model.faces.get(faceId);
   if (!face) return null;
-  const outer = cleanLoop(
-    face.outerLoop.map((id) => model.vertices.get(id)?.p).filter(Boolean) as Vec3[]
-  );
-  if (outer.length < 3) return null;
+  const outer = loopWithSmooth(model, face.outerLoop);
+  if (outer.points.length < 3) return null;
 
   const holes: Vec3[][] = [];
-  const smooth: boolean[][] = [];
-
-  const outerSourceSmooth = face.outerLoop.map((id, i) => {
-    const e = model.findEdgeBetween(id, face.outerLoop[(i + 1) % face.outerLoop.length]);
-    return Boolean(e?.smooth);
-  });
-  smooth.push(outerSourceSmooth);
-
+  const smooth: boolean[][] = [outer.smooth];
   for (const hole of face.holes) {
-    const pts = cleanLoop(hole.map((id) => model.vertices.get(id)?.p).filter(Boolean) as Vec3[]);
-    if (pts.length < 3) continue;
-    holes.push(pts);
-    const sourceSmooth = hole.map((id, i) => {
-      const e = model.findEdgeBetween(id, hole[(i + 1) % hole.length]);
-      return Boolean(e?.smooth);
-    });
-    smooth.push(sourceSmooth);
+    const loop = loopWithSmooth(model, hole);
+    if (loop.points.length < 3) continue;
+    holes.push(loop.points);
+    smooth.push(loop.smooth);
   }
 
   return {
-    outer,
+    outer: outer.points,
     holes,
     normal: normalize3(face.normal),
     frontMaterial: face.frontMaterial,
@@ -110,6 +127,43 @@ export function profileFromFace(model: BRepModel, faceId: string): RevolveProfil
     smooth,
     faceId,
   };
+}
+
+/**
+ * Comprueba que el eje sirve para barrer el perfil. Cada punto del perfil fuera
+ * del eje avanza en la dirección `eje × radio`; para obtener un sólido válido
+ * esa dirección debe atravesar el plano del perfil siempre por el mismo lado.
+ * Devuelve el motivo (para mostrarlo al usuario) o `null` si el eje es válido.
+ */
+export function revolveAxisProblem(
+  profile: RevolveProfile,
+  axisOrigin: Vec3,
+  axisDir: Vec3
+): string | null {
+  const axis = normalize3(axisDir);
+  if (len3(axis) < 0.5) return 'El eje de giro no es válido.';
+  const normal = normalize3(profile.normal);
+  const tol = 1e-6;
+  let positive = false;
+  let negative = false;
+  for (const loop of [profile.outer, ...profile.holes]) {
+    for (const p of loop) {
+      const rel = sub3(p, axisOrigin);
+      const radial = sub3(rel, scale3(axis, dot3(rel, axis)));
+      const radius = len3(radial);
+      if (radius <= EPS) continue; // Punto sobre el eje.
+      const side = dot3(cross3(axis, radial), normal) / radius;
+      if (side > tol) positive = true;
+      else if (side < -tol) negative = true;
+    }
+  }
+  if (positive && negative) {
+    return 'El perfil cruza el eje de giro: colócalo a un solo lado del eje.';
+  }
+  if (!positive && !negative) {
+    return 'El eje es perpendicular al perfil: el perfil giraría dentro de su propio plano.';
+  }
+  return null;
 }
 
 export function profilesFromFaces(model: BRepModel, faceIds: Iterable<string>): RevolveProfile[] {
@@ -162,6 +216,7 @@ export function buildRevolveMesh(
 ): RevolveMesh | null {
   let axis = normalize3(axisDir);
   if (len3(axis) < 0.5) return null;
+  if (revolveAxisProblem(profile, axisOrigin, axisDir)) return null;
   let angle = Math.abs(angleRad);
   if (angle < 1e-6) return null;
   angle = Math.min(angle, Math.PI * 2);
@@ -171,6 +226,8 @@ export function buildRevolveMesh(
   const full = angle >= Math.PI * 2 - 1e-6;
   if (full) angle = Math.PI * 2;
   const step = angle / nSeg;
+  // Por encima de 30° entre bandas la superficie se deja facetada.
+  const smoothBands = step <= Math.PI / 6 + 1e-9;
   const ringCount = full ? nSeg : nSeg + 1;
 
   const loops: Vec3[][] = [cleanLoop(profile.outer), ...profile.holes.map(cleanLoop)].filter(
@@ -218,14 +275,22 @@ export function buildRevolveMesh(
         (Boolean(sourceSmooth[(i - 1 + n) % n]) && Boolean(sourceSmooth[i]))
     );
 
+    // Un tramo perpendicular al eje barre una corona plana: sus uniones entre
+    // bandas separan caras coplanarias y se ocultan siempre.
+    const planarSweep = loop.map((p, i) => {
+      const dir = normalize3(sub3(loop[(i + 1) % n], p));
+      return Math.abs(dot3(dir, axis)) < 1e-6;
+    });
+
     for (let j = 0; j < nSeg; j++) {
       const jNext = full ? (j + 1) % ringCount : j + 1;
       const ringA = rings[l][j];
       const ringB = rings[l][jNext];
       // Las aristas que recorren el perfil son las uniones entre bandas
-      // angulares: suaves salvo en los bordes de las tapas.
-      const smoothRingA = full || j > 0;
-      const smoothRingB = full || jNext < nSeg;
+      // angulares: suaves salvo en los bordes de las tapas y cuando hay tan
+      // pocos segmentos que la superficie debe verse facetada.
+      const innerRingA = full || j > 0;
+      const innerRingB = full || jNext < nSeg;
 
       for (let i = 0; i < n; i++) {
         const iNext = (i + 1) % n;
@@ -235,6 +300,9 @@ export function buildRevolveMesh(
         const d = ringB[i];
         const smoothAtI = jointFlags[i];
         const smoothAtNext = jointFlags[iNext];
+        const bandSmooth = smoothBands || planarSweep[i];
+        const smoothRingA = innerRingA && bandSmooth;
+        const smoothRingB = innerRingB && bandSmooth;
 
         if (triangleArea(a, b, c) > 1e-12) {
           pushFace([a, b, c], [], [[smoothRingA, smoothAtNext, true]]);
@@ -407,10 +475,20 @@ export function revolveProfiles(
       }
     }
 
+    const sourceEdgeIds = new Set<string>();
     for (const sourceId of profileSourceFaceIds) {
-      if (!model.faces.has(sourceId)) continue;
+      const sourceFace = model.faces.get(sourceId);
+      if (!sourceFace) continue;
+      for (const edgeId of model.getFaceBoundingEdgeIds(sourceFace)) sourceEdgeIds.add(edgeId);
       sourceFaceIds.push(sourceId);
       model.deleteFace(sourceId);
+    }
+    // Las aristas del perfil que quedan sin caras (las que estaban sobre el
+    // eje en una vuelta completa) serían líneas sueltas dentro del sólido.
+    for (const edgeId of sourceEdgeIds) {
+      if (model.edges.has(edgeId) && model.getFacesForEdge(edgeId).length === 0) {
+        model.edges.delete(edgeId);
+      }
     }
 
     if (groupId && model.groups.has(groupId)) {
