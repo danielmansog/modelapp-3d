@@ -5,6 +5,7 @@ import {
   ChamferIcon,
   FilletIcon,
   CircleIcon,
+  CutPlaneIcon,
   DimensionIcon,
   EraserIcon,
   LineIcon,
@@ -25,6 +26,7 @@ import {
   SelectIcon,
   TapeIcon,
   ZoomIcon,
+  JointIcon,
 } from './Icons';
 
 interface ToolButtonMeta {
@@ -60,6 +62,8 @@ const EXTRA_TOOLS: ToolButtonMeta[] = [
   { id: 'chamfer', label: 'Chaflán', shortcut: '', icon: <ChamferIcon /> },
   { id: 'fillet', label: 'Redondear arista', shortcut: '', icon: <FilletIcon /> },
   { id: 'revolve', label: 'Revolución', shortcut: '', icon: <RevolveIcon /> },
+  { id: 'cut', label: 'Cortar por plano', shortcut: '', icon: <CutPlaneIcon /> },
+  { id: 'joint', label: 'Unión entre piezas', shortcut: '', icon: <JointIcon /> },
 ];
 
 interface LeftToolbarProps {
@@ -114,7 +118,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             type="button"
             className={`tool-btn ${isExtraActive || moreOpen ? 'active' : ''}`}
             onClick={() => setMoreOpen((v) => !v)}
-            title="Más herramientas (Arco, Equidistancia, Polígono, Acotación, Chaflán, Redondeo, Revolución)"
+            title="Más herramientas (Arco, Equidistancia, Polígono, Acotación, Chaflán, Redondeo, Revolución, Cortar por plano, Unión)"
           >
             <MoreDotsIcon />
           </button>

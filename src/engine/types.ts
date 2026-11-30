@@ -147,7 +147,9 @@ export type ToolId =
   | 'dimension'
   | 'chamfer'
   | 'fillet'
-  | 'revolve';
+  | 'revolve'
+  | 'cut'
+  | 'joint';
 
 export type AxisLock = 'x' | 'y' | 'z' | null;
 

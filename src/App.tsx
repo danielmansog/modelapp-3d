@@ -893,6 +893,10 @@ export const App: React.FC = () => {
         setVcbTyping(null);
         return;
       }
+      if (e.key === 'Enter') {
+        if (toolManagerRef.current?.confirmCurrent()) e.preventDefault();
+        return;
+      }
 
       // Capture numeric typing directly into VCB (SketchUp style!)
       if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9.,;\-]$/.test(e.key)) {
@@ -1038,6 +1042,7 @@ export const App: React.FC = () => {
   const solidToolCandidateIds = new Set(selectedGroupIds);
   if (contextGroupId) solidToolCandidateIds.add(contextGroupId);
   const canOpenSolidTools = solidToolCandidateIds.size >= 2;
+  const canCutPlane = selectedGroupIds.size > 0 || Boolean(contextGroupId);
   const solidDialogGroups: SolidGroupOption[] = solidDialog
     ? solidDialog.groupIds
         .map((id) => modelRef.current.groups.get(id))
@@ -1230,11 +1235,13 @@ export const App: React.FC = () => {
         canIntersectSelection={selectedFaceIdsForIntersect.size >= 2}
         canIntersectContext={selectedFaceIdsForIntersect.size >= 1 || Boolean(contextMenu?.faceId)}
         canOpenSolidTools={canOpenSolidTools}
+        canCutPlane={canCutPlane}
         contextGroupId={contextGroupId}
         onCreateObject={handleCreateObject}
         onExplodeObject={(groupId) => handleExplodeObject(groupId)}
         onIntersectFaces={(scope) => handleIntersectFaces(scope, contextMenu?.faceId)}
         onOpenSolidTools={() => handleOpenSolidTools(contextGroupId)}
+        onCutPlane={() => selectTool('cut')}
         onClose={() => setContextMenu(null)}
         onDelete={() => {
           const sel = selectionRef.current;

@@ -108,6 +108,8 @@ export interface ModelingTool {
   onTripleClick?(ctx: ToolContext, e: PointerEvent, inf: InferenceResult, ndcX: number, ndcY: number): void;
   onKeyDown?(ctx: ToolContext, e: KeyboardEvent): boolean;
   onVCBSubmit?(ctx: ToolContext, raw: string): boolean;
+  /** Enter sin una medida a medio escribir (aplicar la operación actual). */
+  onEnter?(ctx: ToolContext): boolean;
   cancel?(ctx: ToolContext): void;
   /** Antes de que deshacer/rehacer sustituya el modelo: devolver la geometría previsualizada. */
   beforeModelReplace?(ctx: ToolContext): void;

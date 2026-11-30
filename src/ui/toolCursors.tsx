@@ -5,6 +5,7 @@ import { ToolId } from '../engine/types';
 import {
   ArcIcon,
   CircleIcon,
+  CutPlaneIcon,
   DimensionIcon,
   EraserIcon,
   LineIcon,
@@ -12,6 +13,7 @@ import {
   OffsetIcon,
   ChamferIcon,
   FilletIcon,
+  JointIcon,
   OrbitIcon,
   PaintIcon,
   PanIcon,
@@ -63,6 +65,8 @@ const TOOL_ICONS: Record<ToolId, { icon: React.ReactElement; spec: CursorSpec }>
   chamfer: { icon: <ChamferIcon size={24} />, spec: { mode: 'badge' } },
   fillet: { icon: <FilletIcon size={24} />, spec: { mode: 'badge' } },
   revolve: { icon: <RevolveIcon size={24} />, spec: { mode: 'badge' } },
+  cut: { icon: <CutPlaneIcon size={24} />, spec: { mode: 'badge' } },
+  joint: { icon: <JointIcon size={24} />, spec: { mode: 'badge' } },
 };
 
 /** Extracts the inner markup of an icon's <svg> by rendering it into a detached node. */

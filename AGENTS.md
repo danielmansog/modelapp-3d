@@ -97,9 +97,11 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      contornos coplanares y divide las caras afectadas por contexto de objeto
   solidTools.ts      operaciones booleanas sobre objetos cerrados: unir (envolvente exterior),
                      restar, recortar, intersecar y dividir; valida el resultado antes de aplicarlo
+  planeCut.ts        corte de un objeto cerrado por un plano: cortador de semiespacio, split,
+                     separación de las mitades y nombres «Pieza (1)» / «Pieza (2)»
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
   __tests__/         kernel, chamfer, groups, orientation, math, curves, intersect,
-                     solidTools y triangulate (*.test.ts)
+                     solidTools, planeCut y triangulate (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
@@ -222,13 +224,30 @@ los objetos resultado. Las paredes que el cortador deja en un hueco muestran su 
 Las operaciones no conservan curvas, guías ni el suavizado de las aristas de
 los objetos originales: el resultado es geometría B-Rep nueva.
 
+## Impresión 3D: cortar por plano
+
+Herramienta **Cortar por plano** (`cut`, menú contextual y Ctrl+K). Parte objetos cerrados en
+dos piezas imprimibles. La normal del plano sale de la cara bajo el cursor; las flechas la fijan a
+X/Y/Z. El primer clic fija un punto del plano y el VCB acepta `desplazamiento` o
+`desplazamiento;separación` (por ejemplo `-30cm;10mm`); Enter aplica y un segundo clic también.
+La separación por defecto es 10 mm; `0` deja las dos mitades en su sitio.
+
+`planeCut.ts` valida `isClosedSolid` y que haya vértices a ambos lados del plano, construye una caja
+temporal que cubre el semiespacio positivo con margen sobre el bbox, ejecuta `split` de
+`solidTools.ts`, descarta el resto del cortador y nombra las mitades «Pieza (1)» y «Pieza (2)». La
+segunda mitad se reimporta desplazada `gap` a lo largo de la normal para que las caras del corte
+queden visibles y se puedan pulsar. Con varios objetos seleccionados se corta cada uno con el mismo
+plano y se informa de los que no se han podido cortar sin impedir el resto. Las booleanas no
+conservan curvas, guías ni suavizado: el resultado es geometría B-Rep nueva y las caras del corte
+quedan planas; los cilindros y polígonos se facetán según sus segmentos.
+
 ## Herramientas interactivas
 
 Cada herramienta implementa `ModelingTool` (`tools/ToolContext.ts`): `onPointerDown/Move/Up`,
-opcionalmente `onDoubleClick`, `onVCBSubmit` (texto del cuadro de medidas), `cancel`, `activate`,
-`deactivate`. Reciben un `ToolContext` con el modelo, la selección, el viewport y callbacks
-(`onModelMutated`, `onStatusChange`, `onVCBChange`…). Previsualizar con
-`ctx.setOverlay(createEmptyOverlay() + previewEdges/previewQuads/previewLoop)`.
+opcionalmente `onDoubleClick`, `onVCBSubmit` (texto del cuadro de medidas), `onEnter` (Enter sin
+medida escrita), `cancel`, `activate`, `deactivate`. Reciben un `ToolContext` con el modelo, la
+selección, el viewport y callbacks (`onModelMutated`, `onStatusChange`, `onVCBChange`…).
+Previsualizar con `ctx.setOverlay(createEmptyOverlay() + previewEdges/previewQuads/previewLoop)`.
 Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`.
 
 Plano de dibujo de rectángulo, círculo/polígono y arco: la cara bajo el cursor si la hay; si no,
@@ -255,8 +274,9 @@ aceptan `Ns` en el VCB, p. ej. `48s`, para el número de lados/segmentos),
 `ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),
 `MeasureTools.ts` (medir, transportador, acotación, orbitar, desplazar, zoom),
 `ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `RevolveTool.ts` (revolución
-`'revolve'`: cara de perfil, eje por dos puntos o arista y ángulo), `ToolManager.ts` (registro y
-eventos).
+`'revolve'`: cara de perfil, eje por dos puntos o arista y ángulo), `CutTool.ts` (cortar por
+plano: normal de la cara o flechas, punto con el clic, desplazamiento y separación por VCB),
+`ToolManager.ts` (registro y eventos).
 
 **Añadir una herramienta** — tocar todos estos puntos:
 1. `ToolId` en `engine/types.ts`.
@@ -268,8 +288,10 @@ eventos).
 
 Teclado: `App.tsx` captura los caracteres `[0-9.,;-]` hacia el VCB y, con una medida a medio
 escribir, también letras y espacios (unidades y sufijos como `50cm` o `48s`, en vez de atajos);
-Enter llama a `toolManager.submitVCB`. Las teclas **no** se reenvían a `ModelingTool.onKeyDown` (está declarado
-pero no se usa). Formato de VCB habitual: `valor` o `valor;valor` (p. ej. `radio;segmentos`).
+Enter llama a `toolManager.submitVCB` y, si no hay medida escrita, a `confirmCurrent` (la
+herramienta activa decide si aplica). Las teclas **no** se reenvían a `ModelingTool.onKeyDown` (está
+declarado pero no se usa). Formato de VCB habitual: `valor` o `valor;valor` (p. ej.
+`radio;segmentos`).
 
 ## Convenciones
 

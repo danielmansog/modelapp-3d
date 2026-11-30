@@ -190,3 +190,20 @@ export const RevolveIcon: React.FC<IconProps> = ({ size = 20 }) => (
     <path d="M9.2 7L6.2 6.6L7.9 9.4L9.2 7Z" fill="#DC2626" />
   </svg>
 );
+
+export const CutPlaneIcon: React.FC<IconProps> = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <path d="M3.5 15.5L9.5 6.5L20.5 8.5L14.5 17.5L3.5 15.5Z" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M2 12.5L22 10.5" stroke="#DC2626" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M7.5 16.8L6.5 21.5" stroke="#475569" strokeWidth="1.3" strokeLinecap="round" strokeDasharray="2 2" />
+  </svg>
+);
+
+export const JointIcon: React.FC<IconProps> = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <rect x="2.5" y="7" width="8" height="10" rx="0.8" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.4" />
+    <rect x="13.5" y="7" width="8" height="10" rx="0.8" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.4" />
+    <path d="M10.5 11H13.5V13H10.5V11Z" fill="#DC2626" />
+    <circle cx="12" cy="12" r="1" fill="#DC2626" />
+  </svg>
+);

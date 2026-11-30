@@ -41,6 +41,7 @@ import {
 } from './MeasureTools';
 import { ChamferTool } from './ChamferTool';
 import { RevolveTool } from './RevolveTool';
+import { CutTool } from './CutTool';
 import { getToolCursor } from '../../ui/toolCursors';
 
 export class ToolManager {
@@ -94,6 +95,7 @@ export class ToolManager {
       new ChamferTool('flat'),
       new ChamferTool('round'),
       new RevolveTool(),
+      new CutTool(),
     ];
     for (const t of list) this.tools.set(t.id, t);
 
@@ -160,6 +162,11 @@ export class ToolManager {
       return this.activeTool.onVCBSubmit(this.ctx, raw);
     }
     return false;
+  }
+
+  /** Enter sin medida escrita: la herramienta activa puede confirmar su operación. */
+  confirmCurrent(): boolean {
+    return this.activeTool.onEnter ? this.activeTool.onEnter(this.ctx) : false;
   }
 
   toggleAxisLock(axis: AxisLock): void {
