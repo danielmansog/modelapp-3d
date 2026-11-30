@@ -15,7 +15,13 @@ import {
 } from '../../engine/math';
 import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
-import { collectAffectedVertices, moveEntities, rotateEntities, scaleEntities } from '../../engine/transforms';
+import {
+  collectAffectedVertices,
+  moveEntities,
+  rotateEntities,
+  rotatePointAroundAxis,
+  scaleEntities,
+} from '../../engine/transforms';
 import { addGroupToSelection } from '../../engine/groups';
 import { projectRayOntoLine } from '../../engine/inference';
 import {
@@ -514,6 +520,31 @@ export class RotateTool implements ModelingTool {
         const angRad = Math.atan2(dot3(currentDir, ortho), dot3(currentDir, this.startDir));
         this.currentAngleDeg = (angRad * 180) / Math.PI;
         ctx.callbacks.onVCBChange('Ángulo', `${this.currentAngleDeg.toFixed(1)}°`);
+      }
+    }
+
+    // Previsualización de la pieza en su posición final, como en Mover.
+    if (this.center && this.startDir && Math.abs(this.currentAngleDeg) > 1e-5) {
+      const rad = (this.currentAngleDeg * Math.PI) / 180;
+      const previewEdgeIds = new Set<string>(ctx.selection.edges);
+      for (const fId of ctx.selection.faces) {
+        const f = ctx.model.faces.get(fId);
+        if (f) {
+          for (const eid of ctx.model.getFaceBoundingEdgeIds(f)) previewEdgeIds.add(eid);
+        }
+      }
+      for (const eid of previewEdgeIds) {
+        const edge = ctx.model.edges.get(eid);
+        if (!edge) continue;
+        const p1 = ctx.model.vertices.get(edge.v1)?.p;
+        const p2 = ctx.model.vertices.get(edge.v2)?.p;
+        if (p1 && p2) {
+          ov.previewEdges.push({
+            a: rotatePointAroundAxis(p1, this.center, this.axis, rad),
+            b: rotatePointAroundAxis(p2, this.center, this.axis, rad),
+            color: '#1A73E8',
+          });
+        }
       }
     }
 
