@@ -88,9 +88,9 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
   triangulate.ts     triangulación de caras (con huecos) mediante earcut; la comparten la
                      exportación y las operaciones de sólidos
-  exporters.ts       exportación OBJ / STL / GLB
-  importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep; cada importación se
-                     envuelve automáticamente en un objeto (grupo)
+  exporters.ts       exportación OBJ / STL / GLB (STL y OBJ en milímetros, GLB en metros)
+  importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep (STL y OBJ en milímetros,
+                     GLB en metros); cada importación se envuelve automáticamente en un objeto
   groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
                      cuadro de selección y deducir objetos seleccionados
   intersect.ts       intersección de caras (Intersect Faces): corta caras no coplanares, imprime
@@ -366,6 +366,9 @@ declarado pero no se usa). Formato de VCB habitual: `valor` o `valor;valor` (p. 
 
 - TypeScript estricto; vectores siempre como `Vec3` con los helpers de `math.ts` (no Three.js en
   `engine/`). Tolerancia geométrica: `EPS` de `math.ts`.
+- El modelo trabaja en metros. STL y OBJ no guardan unidades y se exportan/importan en milímetros
+  (la convención de OrcaSlicer, Cura y PrusaSlicer); GLB usa metros (especificación glTF). Al
+  añadir un formato de malla, deja explícita la unidad con la que entra y sale.
 - Textos visibles al usuario y nombres de tests en español.
 - Finales de línea mixtos: algunos archivos usan CRLF (`App.tsx`, `ViewportManager.ts`,
   `ToolManager.ts`, `types.ts`). Respetar el estilo de cada archivo al editar.

@@ -7,6 +7,19 @@ import { triangulateFace } from './triangulate';
 export { triangulateFace };
 export type { TriangulatedFace } from './triangulate';
 
+/**
+ * Los formatos de malla no llevan unidades y los laminadores (OrcaSlicer, Cura,
+ * PrusaSlicer…) interpretan STL y OBJ en milímetros. El modelo trabaja en
+ * metros, así que la geometría se multiplica por 1000 al exportar.
+ * GLB se queda en metros porque la especificación glTF los exige.
+ */
+const MM_PER_METER = 1000;
+
+/** Coordenada de malla en milímetros con la precisión de los exportadores. */
+function meshCoordinate(meters: number): string {
+  return (meters * MM_PER_METER).toFixed(6);
+}
+
 export function exportOBJ(model: BRepModel): string {
   const lines: string[] = [
     '# Exportado por ModelApp 3D',
@@ -23,7 +36,9 @@ export function exportOBJ(model: BRepModel): string {
 
     lines.push(`usemtl ${face.frontMaterial}`);
     for (const p of tri.positions) {
-      lines.push(`v ${p.x.toFixed(6)} ${p.y.toFixed(6)} ${p.z.toFixed(6)}`);
+      lines.push(
+        `v ${meshCoordinate(p.x)} ${meshCoordinate(p.y)} ${meshCoordinate(p.z)}`
+      );
     }
     lines.push(
       `vn ${tri.normal.x.toFixed(6)} ${tri.normal.y.toFixed(6)} ${tri.normal.z.toFixed(6)}`
@@ -57,9 +72,15 @@ export function exportSTL(model: BRepModel): string {
       const c = tri.positions[tri.indices[i + 2]];
       lines.push(`  facet normal ${n.x.toFixed(6)} ${n.y.toFixed(6)} ${n.z.toFixed(6)}`);
       lines.push('    outer loop');
-      lines.push(`      vertex ${a.x.toFixed(6)} ${a.y.toFixed(6)} ${a.z.toFixed(6)}`);
-      lines.push(`      vertex ${b.x.toFixed(6)} ${b.y.toFixed(6)} ${b.z.toFixed(6)}`);
-      lines.push(`      vertex ${c.x.toFixed(6)} ${c.y.toFixed(6)} ${c.z.toFixed(6)}`);
+      lines.push(
+        `      vertex ${meshCoordinate(a.x)} ${meshCoordinate(a.y)} ${meshCoordinate(a.z)}`
+      );
+      lines.push(
+        `      vertex ${meshCoordinate(b.x)} ${meshCoordinate(b.y)} ${meshCoordinate(b.z)}`
+      );
+      lines.push(
+        `      vertex ${meshCoordinate(c.x)} ${meshCoordinate(c.y)} ${meshCoordinate(c.z)}`
+      );
       lines.push('    endloop');
       lines.push('  endfacet');
     }

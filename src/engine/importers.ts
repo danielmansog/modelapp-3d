@@ -24,6 +24,12 @@ export interface ImportResult {
 const MESH_IMPORT_OPTIONS = { placeOnGround: true, softenCoplanar: true, softenAngleDeg: 20 };
 
 /**
+ * STL y OBJ no guardan unidades. Los archivos de impresión 3D (y los que exporta
+ * esta aplicación) están en milímetros, mientras que el modelo trabaja en metros.
+ */
+const METERS_PER_MM = 0.001;
+
+/**
  * Todo lo importado entra como un objeto: agrupa sus caras y aristas (con
  * aislamiento de vértices si toca geometría existente) y usa el nombre del archivo.
  */
@@ -87,7 +93,11 @@ function parseOBJPolygons(model: BRepModel, text: string): RawPoly[] {
       const y = parseFloat(parts[2]);
       const z = parseFloat(parts[3]);
       if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
-        vertices.push({ x, y, z });
+        vertices.push({
+          x: x * METERS_PER_MM,
+          y: y * METERS_PER_MM,
+          z: z * METERS_PER_MM,
+        });
       }
     } else if (cmd === 'usemtl' && parts.length >= 2) {
       currentMaterial = resolveKnownMaterialId(model, parts.slice(1).join(' '));
@@ -115,7 +125,8 @@ function extractTrianglesFromBufferGeometry(
   geom: THREE.BufferGeometry,
   worldMatrix: THREE.Matrix4 | null,
   convertYUpToZUp: boolean,
-  frontMaterial: string
+  frontMaterial: string,
+  metersPerUnit = 1
 ): RawPoly[] {
   const posAttr = geom.getAttribute('position');
   if (!posAttr) return [];
@@ -129,9 +140,17 @@ function extractTrianglesFromBufferGeometry(
     if (worldMatrix) temp.applyMatrix4(worldMatrix);
     if (convertYUpToZUp) {
       // glTF Y-up (x, y, z) -> SketchUp Z-up (x, -z, y)
-      return { x: temp.x, y: -temp.z, z: temp.y };
+      return {
+        x: temp.x * metersPerUnit,
+        y: -temp.z * metersPerUnit,
+        z: temp.y * metersPerUnit,
+      };
     }
-    return { x: temp.x, y: temp.y, z: temp.z };
+    return {
+      x: temp.x * metersPerUnit,
+      y: temp.y * metersPerUnit,
+      z: temp.z * metersPerUnit,
+    };
   };
 
   if (indexAttr) {
@@ -201,7 +220,13 @@ export async function importObjectIntoModel(
   if (ext === 'stl') {
     const loader = new STLLoader();
     const geom = loader.parse(file.content);
-    const polygons = extractTrianglesFromBufferGeometry(geom, null, false, 'default_front');
+    const polygons = extractTrianglesFromBufferGeometry(
+      geom,
+      null,
+      false,
+      'default_front',
+      METERS_PER_MM
+    );
     geom.dispose();
     if (polygons.length === 0) {
       throw new Error('El archivo STL no contiene triángulos válidos.');

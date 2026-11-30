@@ -173,6 +173,41 @@ describe('BRepModel & DCEL Face Kernel', () => {
     expect(parsePairMeasurement('3.5, 2', 'm')).toEqual([3.5, 2]);
   });
 
+  it('exporta STL y OBJ en milímetros y los reimporta conservando el tamaño', async () => {
+    const model = new BRepModel();
+    const rect = makeRect(model, 0, 0, 0.2, 0.2)!;
+    executePushPull(model, rect.id, 0.2);
+
+    // Un cubo de 200 mm debe escribirse como 200, no como 0.2 (metros).
+    const stl = exportSTL(model);
+    expect(stl).toContain('vertex 200.000000 0.000000 0.000000');
+
+    const mStl = new BRepModel();
+    await importObjectIntoModel(mStl, {
+      name: 'cubo.stl',
+      extension: 'stl',
+      content: stl,
+    });
+    const stlBox = mStl.getBoundingBox()!;
+    expect(stlBox.max.x - stlBox.min.x).toBeCloseTo(0.2, 5);
+    expect(stlBox.max.y - stlBox.min.y).toBeCloseTo(0.2, 5);
+    expect(stlBox.max.z - stlBox.min.z).toBeCloseTo(0.2, 5);
+
+    const obj = exportOBJ(model);
+    expect(obj).toContain('v 200.000000 0.000000 0.000000');
+
+    const mObj = new BRepModel();
+    await importObjectIntoModel(mObj, {
+      name: 'cubo.obj',
+      extension: 'obj',
+      content: obj,
+    });
+    const objBox = mObj.getBoundingBox()!;
+    expect(objBox.max.x - objBox.min.x).toBeCloseTo(0.2, 5);
+    expect(objBox.max.y - objBox.min.y).toBeCloseTo(0.2, 5);
+    expect(objBox.max.z - objBox.min.z).toBeCloseTo(0.2, 5);
+  });
+
   it('deleteSelection borra múltiples caras y aristas seleccionadas dejando intacto el resto', () => {
     const model = new BRepModel();
     const r1 = makeRect(model, 0, 0, 2, 2)!;
