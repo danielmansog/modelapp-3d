@@ -244,7 +244,7 @@ guía`). Al acercar el cursor, el punto se engancha a la recta; si no hay cara b
 usa la cara más visible del anclaje. Los ejes X/Y/Z conservan su inferencia y color.
 
 Rotar y el Transportador comparten `resolveRotationAxis` (`ToolContext.ts`): la normal de la
-cara solo en su interior (`on_face`); en vértices, aristas, ejes o vacío manda el plano que se ve
+cara solo en su interior (`on_face`, o una guía o intersección de guías sobre la cara); en vértices, aristas, ejes o vacío manda el plano que se ve
 de frente. Las flechas (`ctx.axisLock`: ← verde, → rojo, ↑ azul,
 ↓ libre) lo fijan; al cambiar el bloqueo, `ToolManager` repite el último `pointermove` para
 refrescar la previsualización.

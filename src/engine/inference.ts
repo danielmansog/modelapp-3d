@@ -472,6 +472,7 @@ export function runInference(
         type: 'intersection',
         label: 'Intersección',
         color: '#111111',
+        faceId: getFaceUnderRay()?.faceId,
         normal: getFaceUnderRay()?.normal,
       };
     }
@@ -531,6 +532,7 @@ export function runInference(
       label: 'En la línea guía',
       color: '#525252',
       entityId: bestGuide.id,
+      faceId: getFaceUnderRay()?.faceId,
       normal: getFaceUnderRay()?.normal,
     };
   }
