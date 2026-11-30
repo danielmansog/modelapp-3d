@@ -1,6 +1,6 @@
 {
   "name": "modelapp-3d",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Aplicación de modelado 3D para Windows estilo SketchUp",
   "author": "ModelApp",
   "main": "electron/main.cjs",
