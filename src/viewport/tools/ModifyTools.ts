@@ -825,6 +825,24 @@ export class ScaleTool implements ModelingTool {
     else ctx.clearOverlay();
   }
 
+  beforeModelReplace(ctx: ToolContext): void {
+    // Un escalado a medias no debe quedar guardado en la pila de rehacer.
+    this.restorePreview(ctx);
+    this.activeHandleIdx = -1;
+    this.hoveredHandleIdx = -1;
+    this.pivot = null;
+    this.startHandlePos = null;
+    this.currentFactor = 1;
+  }
+
+  afterModelReplace(ctx: ToolContext): void {
+    // La selección se ha vaciado: los tiradores se recalculan (y desaparecen si no queda nada).
+    this.rebuildBox(ctx);
+    this.updateOverlay(ctx);
+    ctx.callbacks.onVCBChange(this.vcbLabel, '');
+    ctx.callbacks.onStatusChange(this.defaultStatus);
+  }
+
   deactivate(ctx: ToolContext): void {
     const wasPreviewing = this.originalPositions !== null;
     this.restorePreview(ctx);

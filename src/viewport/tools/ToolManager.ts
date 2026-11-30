@@ -171,6 +171,16 @@ export class ToolManager {
     }
   }
 
+  /** Llamar antes de que deshacer/rehacer sustituya el modelo. */
+  beforeModelReplace(): void {
+    this.activeTool.beforeModelReplace?.(this.ctx);
+  }
+
+  /** Llamar después de sustituir el modelo y vaciar la selección. */
+  afterModelReplace(): void {
+    this.activeTool.afterModelReplace?.(this.ctx);
+  }
+
   cancelCurrent(): void {
     this.ctx.axisLock = null;
     if (this.activeTool.cancel) this.activeTool.cancel(this.ctx);

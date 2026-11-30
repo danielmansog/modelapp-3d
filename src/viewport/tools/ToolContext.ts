@@ -75,6 +75,10 @@ export interface ModelingTool {
   onKeyDown?(ctx: ToolContext, e: KeyboardEvent): boolean;
   onVCBSubmit?(ctx: ToolContext, raw: string): boolean;
   cancel?(ctx: ToolContext): void;
+  /** Antes de que deshacer/rehacer sustituya el modelo: devolver la geometría previsualizada. */
+  beforeModelReplace?(ctx: ToolContext): void;
+  /** Tras sustituir el modelo (y vaciar la selección): rehacer el estado que depende de él. */
+  afterModelReplace?(ctx: ToolContext): void;
   getAnchor?(ctx: ToolContext): Vec3 | null;
   getReferenceDir?(ctx: ToolContext): Vec3 | null;
   getConstraintPlane?(ctx: ToolContext): Plane | null;

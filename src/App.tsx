@@ -214,22 +214,26 @@ export const App: React.FC = () => {
   const handleUndo = useCallback(() => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
+    toolManagerRef.current?.beforeModelReplace();
     redoStackRef.current.push(modelRef.current.serialize());
     modelRef.current.deserialize(prev);
     lastStableSnapRef.current = prev;
     clearSelection(selectionRef.current);
     viewportRef.current?.rebuildModel(modelRef.current, selectionRef.current, styleState);
+    toolManagerRef.current?.afterModelReplace();
     setRev((r) => r + 1);
   }, [styleState]);
 
   const handleRedo = useCallback(() => {
     const next = redoStackRef.current.pop();
     if (!next) return;
+    toolManagerRef.current?.beforeModelReplace();
     undoStackRef.current.push(modelRef.current.serialize());
     modelRef.current.deserialize(next);
     lastStableSnapRef.current = next;
     clearSelection(selectionRef.current);
     viewportRef.current?.rebuildModel(modelRef.current, selectionRef.current, styleState);
+    toolManagerRef.current?.afterModelReplace();
     setRev((r) => r + 1);
   }, [styleState]);
 
