@@ -8,6 +8,7 @@ import {
   dot3,
   len3,
   lerp3,
+  lineSegmentIntersect3D,
   normalize3,
   planeBasis,
   pointInFace2D,
@@ -418,32 +419,39 @@ export function runInference(
     };
   }
 
-  // 3b. Check Guide-Guide and Guide-Edge Intersections
+  // 3b. Check Guide-Guide, Guide-Edge and Guide-Axis Intersections
   if (guideSegs.length > 0) {
-    let bestInt: { pt: Vec3; px: number } | null = null;
+    const hits: { pt: Vec3; px: number }[] = [];
+    const addIntersection = (pt: Vec3) => {
+      const px = screenDist(pt);
+      if (px <= SNAP_RADIUS_PX) hits.push({ pt, px });
+    };
 
+    // El cruce de una guía con los ejes del mundo (rojo, verde o azul desde
+    // el origen) también es un punto clave.
+    const worldAxes = axisDirections();
     for (let i = 0; i < guideSegs.length; i++) {
       for (let j = i + 1; j < guideSegs.length; j++) {
         const hit = segmentSegmentIntersect3D(guideSegs[i].a, guideSegs[i].b, guideSegs[j].a, guideSegs[j].b, 1e-4);
-        if (hit) {
-          const px = screenDist(hit.point);
-          if (px <= SNAP_RADIUS_PX && (!bestInt || px < bestInt.px)) {
-            bestInt = { pt: hit.point, px };
-          }
-        }
+        if (hit) addIntersection(hit.point);
       }
       for (const e of model.edges.values()) {
         const p1 = model.vertices.get(e.v1)?.p;
         const p2 = model.vertices.get(e.v2)?.p;
         if (!p1 || !p2) continue;
         const hit = segmentSegmentIntersect3D(guideSegs[i].a, guideSegs[i].b, p1, p2, 1e-4);
-        if (hit) {
-          const px = screenDist(hit.point);
-          if (px <= SNAP_RADIUS_PX && (!bestInt || px < bestInt.px)) {
-            bestInt = { pt: hit.point, px };
-          }
-        }
+        if (hit) addIntersection(hit.point);
       }
+
+      for (const axis of worldAxes) {
+        const hit = lineSegmentIntersect3D(originPt, axis.dir, guideSegs[i].a, guideSegs[i].b, 1e-4);
+        if (hit) addIntersection(hit.point);
+      }
+    }
+
+    let bestInt: { pt: Vec3; px: number } | null = null;
+    for (const candidate of hits) {
+      if (!bestInt || candidate.px < bestInt.px) bestInt = candidate;
     }
 
     if (bestInt) {

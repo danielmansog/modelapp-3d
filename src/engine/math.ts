@@ -225,6 +225,42 @@ export function segmentSegmentIntersect3D(
 }
 
 /**
+ * Intersection between an infinite 3D line (lineOrigin, lineDir) and a segment (a-b).
+ * Returns the midpoint of the closest points when their distance is <= tol.
+ * Parallel lines return null.
+ */
+export function lineSegmentIntersect3D(
+  lineOrigin: Vec3,
+  lineDir: Vec3,
+  a: Vec3,
+  b: Vec3,
+  tol = EPS
+): { point: Vec3; lineT: number; segT: number } | null {
+  const u = normalize3(lineDir);
+  const v = sub3(b, a);
+  const w = sub3(lineOrigin, a);
+  const aDot = dot3(u, u);
+  const bDot = dot3(u, v);
+  const cDot = dot3(v, v);
+  const dDot = dot3(u, w);
+  const eDot = dot3(v, w);
+  const denom = aDot * cDot - bDot * bDot;
+
+  if (cDot < 1e-14 || denom < 1e-10 * cDot) return null;
+
+  const lineT = (bDot * eDot - cDot * dDot) / denom;
+  const segT = (aDot * eDot - bDot * dDot) / denom;
+  if (segT < -tol || segT > 1 + tol) return null;
+
+  const segClamped = Math.max(0, Math.min(1, segT));
+  const pLine = add3(lineOrigin, scale3(u, lineT));
+  const pSeg = add3(a, scale3(v, segClamped));
+  if (dist3(pLine, pSeg) > tol) return null;
+
+  return { point: lerp3(pLine, pSeg, 0.5), lineT, segT: segClamped };
+}
+
+/**
  * Closest point between a ray (rayOrigin, rayDir) and a 3D segment (a, b).
  */
 export function closestRayToSegment(

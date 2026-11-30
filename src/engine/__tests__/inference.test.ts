@@ -184,3 +184,42 @@ describe('Inferencias sobre una cara vertical (plano verde-azul)', () => {
     expect(inf.axisDir!.z).toBeCloseTo(Math.SQRT1_2, 6);
   });
 });
+
+describe('Intersecciones entre guías y ejes del mundo', () => {
+  it('marca como punto clave el cruce de una guía con el eje verde', () => {
+    const model = new BRepModel();
+    // Guía vertical en y = 2: cruza el eje verde (x = 0, z = 0) en (0, 2, 0).
+    model.addGuide({ x: 0, y: 2, z: 0 }, { x: 0, y: 0, z: 1 });
+
+    const inf = inferAt(model, 90, 50);
+    expect(inf.type).toBe('intersection');
+    expect(inf.label).toBe('Intersección');
+    expect(inf.point.x).toBeCloseTo(0, 6);
+    expect(inf.point.y).toBeCloseTo(2, 6);
+    expect(inf.point.z).toBeCloseTo(0, 6);
+  });
+
+  it('marca como punto clave el cruce de una guía con el eje azul', () => {
+    const model = new BRepModel();
+    // Guía horizontal en z = 2: cruza el eje azul (x = 0, y = 0) en (0, 0, 2).
+    model.addGuide({ x: 0, y: 0, z: 2 }, { x: 1, y: 0, z: 0 });
+
+    const inf = inferAt(model, 50, 10);
+    expect(inf.type).toBe('intersection');
+    expect(inf.point.x).toBeCloseTo(0, 6);
+    expect(inf.point.y).toBeCloseTo(0, 6);
+    expect(inf.point.z).toBeCloseTo(2, 6);
+  });
+
+  it('no inventa una intersección cuando la guía es paralela al eje', () => {
+    const model = new BRepModel();
+    // Guía paralela al eje rojo en y = 2, z = 2: nunca lo corta.
+    model.addGuide({ x: 0, y: 2, z: 2 }, { x: 1, y: 0, z: 0 });
+
+    const inf = inferAt(model, 90, 10);
+    expect(inf.type).toBe('guide');
+    expect(inf.point.y).toBeCloseTo(2, 6);
+    expect(inf.point.z).toBeCloseTo(2, 6);
+  });
+});
+
