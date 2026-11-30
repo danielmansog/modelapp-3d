@@ -260,15 +260,42 @@ function circleSection(
   antiRotation: boolean,
   flatY: number
 ): Vec2[] {
-  const points: Vec2[] = [];
+  const circle: Vec2[] = [];
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
-    const x = Math.cos(a) * radius;
-    let y = Math.sin(a) * radius;
-    if (antiRotation && y > flatY) y = flatY;
-    points.push({ x, y });
+    circle.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius });
   }
-  return points;
+  if (!antiRotation) return circle;
+
+  // Recorta el polígono por el semiplano y <= flatY (Sutherland–Hodgman) para que el plano
+  // antigiro sea una cuerda real del polígono y no un aplastamiento de los vértices.
+  const clipped: { p: Vec2; cut: boolean }[] = [];
+  for (let i = 0; i < circle.length; i++) {
+    const p = circle[i];
+    const q = circle[(i + 1) % circle.length];
+    const pIn = p.y <= flatY;
+    const qIn = q.y <= flatY;
+    if (pIn) clipped.push({ p, cut: false });
+    if (pIn !== qIn) {
+      const t = (flatY - p.y) / (q.y - p.y);
+      clipped.push({ p: { x: p.x + (q.x - p.x) * t, y: flatY }, cut: true });
+    }
+  }
+  // Un vértice del círculo muy cerca del punto de corte dejaría un lado diminuto que las
+  // booleanas (claves cuantizadas a 0,1 mm) funden y dejan la superficie abierta: se quita
+  // el vértice del círculo y el lado del plano llega hasta el siguiente. Quitar un vértice
+  // de un polígono convexo lo mantiene convexo.
+  const chord = 2 * radius * Math.sin(Math.PI / segments);
+  const minEdge = chord * 0.35;
+  const near = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < minEdge;
+  return clipped
+    .filter((entry, i) => {
+      if (entry.cut) return true;
+      const prev = clipped[(i - 1 + clipped.length) % clipped.length];
+      const next = clipped[(i + 1) % clipped.length];
+      return !((prev.cut && near(prev.p, entry.p)) || (next.cut && near(next.p, entry.p)));
+    })
+    .map((entry) => entry.p);
 }
 
 function sectionFor(
@@ -279,34 +306,61 @@ function sectionFor(
   antiRotation: boolean
 ): Vec2[] {
   if (type === 'dowel' || type === 'loosePin') {
-    // El plano antigiro se desplaza con la expansión (holgura o chaflán) para que las
-    // secciones de los escalones no compartan puntos.
-    return circleSection(
-      size / 2 + expand,
-      segments,
-      antiRotation,
-      size * 0.15 + expand
+    // Sección base (con el plano antigiro recortado) y desfase paralelo: la holgura o el
+    // chaflán quedan iguales en todos los lados, también junto al plano.
+    return offsetConvexSection(
+      circleSection(size / 2, segments, antiRotation, size * 0.15),
+      expand
     );
   }
   if (type === 'rect') {
-    const half = size / 2 + expand;
-    return [
-      { x: -half, y: -half },
-      { x: half, y: -half },
-      { x: half, y: half },
-      { x: -half, y: half },
-    ];
+    const half = size / 2;
+    return offsetConvexSection(
+      [
+        { x: -half, y: -half },
+        { x: half, y: -half },
+        { x: half, y: half },
+        { x: -half, y: half },
+      ],
+      expand
+    );
   }
-  // Cola de milano: base más estrecha que la punta.
-  const baseHalf = size * 0.3 + expand;
-  const topHalf = size * 0.5 + expand;
-  const halfHeight = size * 0.35 + expand;
-  return [
-    { x: -baseHalf, y: -halfHeight },
-    { x: baseHalf, y: -halfHeight },
-    { x: topHalf, y: halfHeight },
-    { x: -topHalf, y: halfHeight },
-  ];
+  // Cola de milano: trapecio con la base más estrecha que la punta. Se inserta a lo largo de
+  // la normal, así que actúa como espiga antigiro con sección trapezoidal.
+  const baseHalf = size * 0.3;
+  const topHalf = size * 0.5;
+  const halfHeight = size * 0.35;
+  return offsetConvexSection(
+    [
+      { x: -baseHalf, y: -halfHeight },
+      { x: baseHalf, y: -halfHeight },
+      { x: topHalf, y: halfHeight },
+      { x: -topHalf, y: halfHeight },
+    ],
+    expand
+  );
+}
+
+/**
+ * Desfase paralelo de un polígono convexo CCW: cada lado se aleja `offset` por su normal
+ * exterior, de modo que la holgura (o el chaflán) es la misma en los lados inclinados.
+ */
+function offsetConvexSection(section: Vec2[], offset: number): Vec2[] {
+  if (Math.abs(offset) < 1e-15) return section;
+  const n = section.length;
+  const normals = section.map((p, i) => {
+    const q = section[(i + 1) % n];
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: dy / len, y: -dx / len };
+  });
+  return section.map((p, i) => {
+    const n1 = normals[(i - 1 + n) % n];
+    const n2 = normals[i];
+    const k = offset / (1 + n1.x * n2.x + n1.y * n2.y);
+    return { x: p.x + (n1.x + n2.x) * k, y: p.y + (n1.y + n2.y) * k };
+  });
 }
 
 interface PrismRing {
@@ -436,7 +490,9 @@ export function generateJointGeometry(
     return { full, entry, main, expectedVolume: entryVolume + mainVolume - overlapVolume };
   };
 
-  const femaleHole = buildHole(sep - ENTRY_OUTSET, 1, sep + depth);
+  // Holgura de fondo: los agujeros son `clearance` más profundos que el macho, para que una
+  // rebaba o sobreextrusión en el fondo no impida que las caras de contacto asienten.
+  const femaleHole = buildHole(sep - ENTRY_OUTSET, 1, sep + depth + clearance);
   const female = femaleHole.full;
 
   if (type === 'loosePin') {
@@ -444,7 +500,7 @@ export function generateJointGeometry(
       { w: -depth, section: section(0) },
       { w: sep + depth, section: section(0) },
     ]);
-    const holeA = buildHole(ENTRY_OUTSET, -1, -depth);
+    const holeA = buildHole(ENTRY_OUTSET, -1, -depth - clearance);
     return {
       male,
       female,
@@ -625,7 +681,7 @@ export function applyJoint(
   const bboxB = groupBBoxAlongNormal(model, groupB.id, contactNormal);
   if (
     bboxB &&
-    originW + contact.separation + resolved.depth >= bboxB.max - EPS
+    originW + contact.separation + resolved.depth + resolved.clearance >= bboxB.max - EPS
   ) {
     return { ok: false, error: THROUGH_ERROR, groupIds: [] };
   }
@@ -635,7 +691,7 @@ export function applyJoint(
     if (!holeA) {
       return { ok: false, error: 'No se pudo generar el agujero de la clavija.', groupIds: [] };
     }
-    if (bboxA && originW - resolved.depth <= bboxA.min + EPS) {
+    if (bboxA && originW - resolved.depth - resolved.clearance <= bboxA.min + EPS) {
       return { ok: false, error: THROUGH_ERROR, groupIds: [] };
     }
   }

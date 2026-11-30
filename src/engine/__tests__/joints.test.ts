@@ -157,23 +157,6 @@ function maxRadiusAtDepth(
   return radius;
 }
 
-function maxAbsUAtDepth(
-  contact: JointContact,
-  polygons: Vec3[][],
-  wTarget: number
-): number {
-  let width = 0;
-  for (const loop of polygons) {
-    for (const p of loop) {
-      const local = localCoords(contact, p);
-      if (Math.abs(local.w - wTarget) < 1e-6) {
-        width = Math.max(width, Math.abs(local.u));
-      }
-    }
-  }
-  return width;
-}
-
 describe('Uniones entre piezas', () => {
   it('encuentra el contacto entre dos caras enfrentadas y mide la separación', () => {
     const scene = makeScene(0);
@@ -256,31 +239,66 @@ describe('Uniones entre piezas', () => {
       const options = { ...BASE_OPTIONS, clearance, chamfer: 0 };
       const geometry = generateJointGeometry(scene.contact, options);
       expect(geometry).not.toBeNull();
+      // El fondo del agujero está `clearance` más abajo que la punta del macho.
       const radius = maxRadiusAtDepth(
         scene.contact,
         geometry!.female,
-        scene.contact.separation + options.depth
+        scene.contact.separation + options.depth + clearance
       );
       const expected = options.size / 2 + clearance;
       expect(Math.abs(radius - expected)).toBeLessThan(1e-4);
     }
   });
 
-  it('mide la holgura de fondo en los cuatro tipos de encaje', () => {
+  it('mide la misma holgura por lado en todos los lados de los cuatro tipos de encaje', () => {
     const scene = makeScene(0);
     const clearance = 0.0002;
     for (const type of types) {
       const options = { ...BASE_OPTIONS, type, clearance, chamfer: 0 };
       const geometry = generateJointGeometry(scene.contact, options)!;
-      const w = scene.contact.separation + options.depth;
-      const radial = type === 'dowel' || type === 'loosePin';
-      const maleExtent = radial
-        ? maxRadiusAtDepth(scene.contact, geometry.male, w)
-        : maxAbsUAtDepth(scene.contact, geometry.male, w);
-      const femaleExtent = radial
-        ? maxRadiusAtDepth(scene.contact, geometry.female, w)
-        : maxAbsUAtDepth(scene.contact, geometry.female, w);
-      expect(femaleExtent - maleExtent).toBeCloseTo(clearance, 5);
+      // buildPrism devuelve la tapa superior (mayor w) en la posición 1, en sentido CCW.
+      const male = geometry.male[1].map((p) => localCoords(scene.contact, p));
+      const female = geometry.female[1].map((p) => localCoords(scene.contact, p));
+      expect(female.length).toBe(male.length);
+      for (let i = 0; i < male.length; i++) {
+        const a = male[i];
+        const b = male[(i + 1) % male.length];
+        const len = Math.hypot(b.u - a.u, b.v - a.v);
+        if (len < 1e-9) continue;
+        const nu = (b.v - a.v) / len;
+        const nv = -(b.u - a.u) / len;
+        for (const f of [female[i], female[(i + 1) % female.length]]) {
+          const dist = (f.u - a.u) * nu + (f.v - a.v) * nv;
+          expect(dist).toBeCloseTo(clearance, 9);
+        }
+      }
+    }
+  });
+
+  it('deja la holgura también en el fondo de los agujeros (sentido de la normal)', () => {
+    const scene = makeScene(0);
+    const clearance = 0.0002;
+    const wRange = (polygons: Vec3[][]) => {
+      let min = Infinity;
+      let max = -Infinity;
+      const { origin, normal } = scene.contact;
+      for (const loop of polygons) {
+        for (const p of loop) {
+          const w =
+            (p.x - origin.x) * normal.x + (p.y - origin.y) * normal.y + (p.z - origin.z) * normal.z;
+          min = Math.min(min, w);
+          max = Math.max(max, w);
+        }
+      }
+      return { min, max };
+    };
+    for (const type of types) {
+      const geometry = generateJointGeometry(scene.contact, { ...BASE_OPTIONS, type, clearance })!;
+      const male = wRange(geometry.male);
+      expect(wRange(geometry.female).max - male.max).toBeCloseTo(clearance, 9);
+      if (type === 'loosePin') {
+        expect(male.min - wRange(geometry.holeA!).min).toBeCloseTo(clearance, 9);
+      }
     }
   });
 

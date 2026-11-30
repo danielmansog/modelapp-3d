@@ -255,8 +255,14 @@ rechazan.
 `generateJointGeometry` crea el macho y la hembra con los parámetros tipo, tamaño (diámetro o
 ancho), profundidad, holgura por lado (0,2 mm por defecto), chaflán, segmentos y giro alrededor
 de la normal. Tipos: `loosePin` (clavija suelta), `dowel` (espiga cilíndrica con plano antigiro
-opcional), `rect` (espiga rectangular) y `dovetail` (cola de milano). La hembra es el macho
-agrandado con la holgura; para que las booleanas sean fiables en piezas de pocos milímetros, la
+opcional), `rect` (espiga rectangular) y `dovetail` (cola de milano: sección trapezoidal que se
+inserta a lo largo de la normal, así que funciona como espiga antigiro y no traba como una cola
+de milano deslizante). La hembra es el macho agrandado con la holgura mediante un desfase
+paralelo de la sección (`offsetConvexSection`), así que la holgura es igual en todos los lados,
+también en los inclinados y junto al plano antigiro, que se recorta como una cuerda real del
+polígono. Las claves de vértices de las booleanas se cuantizan a 0,1 mm (`QUANT` en
+`solidTools.ts`): un lado más corto se funde y deja la superficie abierta, por eso el recorte
+antigiro quita los vértices del círculo demasiado cercanos al corte. Para que las booleanas sean fiables en piezas de pocos milímetros, la
 entrada se resuelve como un escalón recto más ancho (chaflán de la boca) y el agujero principal,
 restados como dos cilindros/prismas rectos. El sólido `female` que se devuelve es la suma de ambos
 para la previsualización y el volumen esperado.
@@ -265,7 +271,9 @@ para la previsualización y el volumen esperado.
 resta un agujero en A y otro en B y crea la clavija como objeto aparte. Cada resta se valida
 contra el volumen esperado: si lo quitado no coincide (el agujero atraviesa la pieza) se restaura
 el snapshot y se avisa «La unión atraviesa la pieza: reduce la profundidad». La holgura por lado
-se aplica en las dos dimensiones del encaje; las caras de entrada pueden quedar escalonadas por
+se aplica en las dos dimensiones del encaje y también en el fondo: cada agujero es `clearance` más
+profundo que el macho (o la clavija), para que las caras de contacto asienten aunque haya rebabas;
+la comprobación de que no atraviesa la pieza incluye esa holgura. Las caras de entrada pueden quedar escalonadas por
 la aproximación del chaflán. Los encajes a presión y las roscas no están soportados.
 
 Los umbrales de volumen y área de las booleanas (`solidTools.ts`, `intersect.ts`, `dcel.ts`,
@@ -294,8 +302,7 @@ Rendimiento medido en el motor: una malla cerrada de 1.200 triángulos se corta 
 ~0,4 s y una de 4.800 triángulos en ~8 s; las booleanas con mallas muy teseladas (decenas de
 miles de triángulos) pueden tardar minutos, así que conviene simplificar o agrupar por zonas antes
 de cortar o unir. La prueba de flujo corta una caja, aplica los cuatro tipos sobre las dos mitades
-y exporta STL válidos (201, 72, 72 y 340 triángulos respectivamente, incluida la clavija suelta
-con tres objetos). En la vista previa se comprobaron la activación de la herramienta, el panel de
+y exporta STL válidos (incluida la clavija suelta con tres objetos). En la vista previa se comprobaron la activación de la herramienta, el panel de
 medidas, la selección de la cara A y la validación del contacto.
 
 ## Herramientas interactivas
