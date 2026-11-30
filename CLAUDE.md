@@ -67,7 +67,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   model.ts           BRepModel: vértices/aristas/caras/grupos, addEdge con auto-cara,
                      reconstrucción de caras por plano, weldAndCleanup, serialización
   dcel.ts            extracción de caras planas (con agujeros) de un grafo 2D por medias aristas
-  pushPull.ts        Empujar/Tirar: deslizamiento puro, extrusión, perforación pasante
+  pushPull.ts        Empujar/Tirar: deslizamiento puro, extrusión, empuje parcial (escalón)
+                     y perforación pasante
   offset.ts          Equidistancia en una cara
   chamfer.ts         Chaflán recto y redondeado de una arista entre dos caras. Si un extremo
                      llega a un bisel previo (raíles con `bevel` = id de la operación) une ambos
@@ -179,6 +180,11 @@ coplanares solapadas (por ejemplo, una caja apoyada sobre otra). Las caras nueva
 y materiales, conservan la convención CCW/CW y se añaden a `EntityGroup.faceIds` junto con las
 aristas nuevas. Tras la operación se limpia la selección porque los ids originales pueden haber
 desaparecido al dividirse las caras.
+
+Al empujar/tirar una de las caras divididas de una superficie coplanar, los bordes compartidos con
+la cara vecina coplanar se quedan en su sitio y reciben una pared nueva; los demás bordes se mueven
+con la tapa. Así las caras laterales acompañan al desplazamiento (escalón limpio) en vez de
+duplicarse como paredes laterales sobrantes.
 
 ## Herramientas interactivas
 

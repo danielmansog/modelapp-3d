@@ -79,6 +79,44 @@ describe('Orientación de caras tras Empujar/Tirar', () => {
     expectOutward(model, 32 - 2);
   });
 
+  it('empujar media cara superior coplanar crea un escalón sin caras laterales extra', () => {
+    const model = new BRepModel();
+    const top = executePushPull(model, rect(model, 0, 0, 4, 2).id, 2).newFaceId!;
+    expect(top).toBeTruthy();
+    // Línea diagonal sobre la cara superior: dos triángulos coplanares.
+    model.addEdge({ x: 0, y: 0, z: 2 }, { x: 4, y: 2, z: 2 }, { autoFace: true });
+    const left = Array.from(model.faces.values()).find(
+      (f) => f.normal.z > 0.99 && model.getFaceCentroid(f.id)!.x < 2
+    )!;
+    expect(left).toBeDefined();
+
+    executePushPull(model, left.id, -0.5);
+
+    // Sólo aparece la pared del escalón: las caras laterales se recortan, no se duplican.
+    expect(model.faces.size).toBe(8);
+    expectOutward(model, 14);
+    const topFaces = Array.from(model.faces.values()).filter((f) => f.normal.z > 0.99);
+    expect(topFaces.some((f) => Math.abs(model.getFaceCentroid(f.id)!.z - 1.5) < 1e-6)).toBe(true);
+    expect(topFaces.some((f) => Math.abs(model.getFaceCentroid(f.id)!.z - 2) < 1e-6)).toBe(true);
+  });
+
+  it('empujar una franja superior que toca el borde recorta las caras laterales', () => {
+    const model = new BRepModel();
+    const top = executePushPull(model, rect(model, 0, 0, 4, 4).id, 2).newFaceId!;
+    expect(top).toBeTruthy();
+    // Franja delantera (y = 0..1) separada por una línea recta.
+    model.addEdge({ x: 0, y: 1, z: 2 }, { x: 4, y: 1, z: 2 }, { autoFace: true });
+    const strip = Array.from(model.faces.values()).find(
+      (f) => f.normal.z > 0.99 && Math.abs(model.getFaceCentroid(f.id)!.y - 0.5) < 1e-6
+    )!;
+    expect(strip).toBeDefined();
+
+    executePushPull(model, strip.id, -0.5);
+
+    expect(model.faces.size).toBe(8);
+    expectOutward(model, 30);
+  });
+
   it('una cara con hueco extruida da paredes interiores hacia el hueco', () => {
     const model = new BRepModel();
     rect(model, 0, 0, 4, 4);
