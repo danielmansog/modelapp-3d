@@ -44,13 +44,17 @@ export class CutTool implements ModelingTool {
   private normal: Vec3 = { x: 0, y: 0, z: 1 };
   private displacement = 0;
   private gap = DEFAULT_CUT_GAP;
+  /** Objetos seleccionados al activar la herramienta; se vacía tras un corte. */
+  private selectedIds: string[] = [];
+  /** Objetos que se cortarán, fijados con el primer clic. */
   private targetIds: string[] = [];
 
   activate(ctx: ToolContext): void {
     this.stage = 'pick';
     this.basePoint = null;
     this.displacement = 0;
-    this.targetIds = Array.from(getSelectedGroupIds(ctx.model, ctx.selection));
+    this.selectedIds = Array.from(getSelectedGroupIds(ctx.model, ctx.selection));
+    this.targetIds = [];
     ctx.clearOverlay();
     ctx.callbacks.onVCBChange(this.vcbLabel, '');
     ctx.callbacks.onStatusChange(this.defaultStatus);
@@ -85,13 +89,17 @@ export class CutTool implements ModelingTool {
     return Number.isFinite(min.x) ? { min, max } : null;
   }
 
+  /**
+   * Con el plano fijado, los objetos elegidos en el primer clic. Antes: el objeto bajo el
+   * cursor si no está en la selección (manda lo que se señala); si está o no hay ninguno,
+   * los objetos seleccionados al activar la herramienta.
+   */
   private targets(ctx: ToolContext, inf: InferenceResult): string[] {
-    if (this.targetIds.length > 0) return this.targetIds;
-    if (inf.faceId) {
-      const group = ctx.model.getGroupForEntity({ faceId: inf.faceId });
-      if (group) return [group.id];
-    }
-    return [];
+    if (this.stage === 'position') return this.targetIds;
+    const selected = this.selectedIds.filter((id) => ctx.model.groups.has(id));
+    const hovered = inf.faceId ? ctx.model.getGroupForEntity({ faceId: inf.faceId }) : null;
+    if (hovered && !selected.includes(hovered.id)) return [hovered.id];
+    return selected;
   }
 
   private planePoint(): Vec3 | null {
@@ -221,7 +229,7 @@ export class CutTool implements ModelingTool {
         );
         return;
       }
-      if (this.targetIds.length === 0) this.targetIds = targets;
+      this.targetIds = targets;
       this.basePoint = { ...inf.point };
       this.normal = resolveRotationAxis(ctx, inf);
       this.displacement = 0;
@@ -316,28 +324,35 @@ export class CutTool implements ModelingTool {
     ctx.callbacks.onStatusChange(
       result.failures.length > 0 ? `${message} ${result.failures[0].error}` : message
     );
-    // Deja la herramienta lista para el siguiente corte.
-    this.stage = 'pick';
-    this.basePoint = null;
-    this.displacement = 0;
-    this.targetIds = Array.from(getSelectedGroupIds(ctx.model, ctx.selection));
-    ctx.callbacks.onVCBChange(this.vcbLabel, '');
-    if (this.targetIds.length === 0) {
-      ctx.callbacks.onStatusChange(`${message} Selecciona otro objeto para cortar.`);
+    // Deja la herramienta lista para el siguiente corte. Las mitades quedan seleccionadas
+    // pero no se vuelven a cortar juntas: el siguiente corte es el de la pieza bajo el cursor.
+    this.resetStage(ctx);
+    this.selectedIds = [];
+    if (result.failures.length === 0) {
+      ctx.callbacks.onStatusChange(`${message} Pasa el cursor por una pieza para otro corte.`);
     }
   }
 
-  cancel(ctx: ToolContext): void {
+  private resetStage(ctx: ToolContext): void {
     this.stage = 'pick';
     this.basePoint = null;
     this.displacement = 0;
-    ctx.clearOverlay();
+    this.targetIds = [];
     ctx.callbacks.onVCBChange(this.vcbLabel, '');
+  }
+
+  /** Escape: con el plano fijado vuelve a orientarlo; sin trabajo en curso, a Seleccionar. */
+  cancel(ctx: ToolContext): void {
+    const hadWork = this.stage !== 'pick';
+    this.resetStage(ctx);
+    ctx.clearOverlay();
     ctx.callbacks.onStatusChange(this.defaultStatus);
+    if (!hadWork) ctx.callbacks.onToolRequest('select');
   }
 
   deactivate(ctx: ToolContext): void {
-    this.cancel(ctx);
+    this.resetStage(ctx);
+    ctx.clearOverlay();
   }
 
   getAnchor(): Vec3 | null {

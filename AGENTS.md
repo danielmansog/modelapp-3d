@@ -233,7 +233,11 @@ Herramienta **Cortar por plano** (`cut`, menú contextual y Ctrl+K). Parte objet
 dos piezas imprimibles. La normal del plano sale de la cara bajo el cursor; las flechas la fijan a
 X/Y/Z. El primer clic fija un punto del plano y el VCB acepta `desplazamiento` o
 `desplazamiento;separación` (por ejemplo `-30cm;10mm`); Enter aplica y un segundo clic también.
-La separación por defecto es 10 mm; `0` deja las dos mitades en su sitio.
+La separación por defecto es 10 mm; `0` deja las dos mitades en su sitio. Se corta el objeto bajo
+el cursor si no está seleccionado y, si no, los objetos seleccionados al activar la herramienta
+(el primer clic los fija). Tras un corte las mitades quedan seleccionadas, pero el siguiente corte
+es el de la pieza señalada. Escape con el plano fijado vuelve a orientarlo; sin plano, vuelve a
+Seleccionar.
 
 `planeCut.ts` valida `isClosedSolid` y que haya vértices a ambos lados del plano, construye una caja
 temporal que cubre el semiespacio positivo con margen sobre el bbox, ejecuta `split` de
