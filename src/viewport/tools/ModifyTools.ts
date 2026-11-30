@@ -431,15 +431,16 @@ export class RotateTool implements ModelingTool {
   vcbLabel = 'Ángulo';
 
   /**
-   * Eje de giro: el bloqueado con las flechas; si no, la normal de la cara bajo el cursor;
-   * y sin cara, la del plano de ejes que se ve más de frente.
+   * Eje de giro: el bloqueado con las flechas; si el cursor está en el interior de una cara,
+   * su normal; en cualquier otro caso (vértice, arista, eje, vacío), la del plano de ejes
+   * que se ve más de frente.
    */
   private resolveAxis(ctx: ToolContext, inf: InferenceResult): Vec3 {
     const lock = ctx.axisLock;
     if (lock === 'x') return { x: 1, y: 0, z: 0 };
     if (lock === 'y') return { x: 0, y: 1, z: 0 };
     if (lock === 'z') return { x: 0, y: 0, z: 1 };
-    if (inf.normal) return normalize3(inf.normal);
+    if (inf.type === 'on_face' && inf.normal) return normalize3(inf.normal);
     return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
   }
 
