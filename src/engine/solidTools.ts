@@ -429,6 +429,19 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     return dedupePolygons(result);
   };
 
+  /**
+   * La cara queda dentro del otro sólido por sus dos lados. Una cara enrasada con la superficie
+   * del otro sólido (p. ej. la tapa de un cortador a ras de la tapa del objeto) sólo tiene dentro
+   * su lado interior: no forma parte de la superficie de una resta y se descarta.
+   */
+  const faceInsideBothSides = (face: Face, tester: SolidTester): boolean => {
+    const inner = faceOffsetPoint(work, face, -1, offset);
+    const outer = faceOffsetPoint(work, face, 1, offset);
+    return Boolean(
+      inner && outer && pointInSolid(inner, tester, offset) && pointInSolid(outer, tester, offset)
+    );
+  };
+
   const collectCutterInsideTarget = (): ResultPolygon[] => {
     if (!targetTester || !cutterTester) return [];
     const group = work.groups.get(cutterId);
@@ -436,11 +449,24 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     const result: ResultPolygon[] = [];
     for (const faceId of group.faceIds) {
       const face = work.faces.get(faceId);
-      if (!face) continue;
-      const p = faceOffsetPoint(work, face, -1, offset);
-      if (!p || !pointInSolid(p, targetTester, offset)) continue;
+      if (!face || !faceInsideBothSides(face, targetTester)) continue;
       const polygon = polygonFromFace(work, face);
       if (polygon) result.push(reversePolygon(polygon));
+    }
+    return dedupePolygons(result);
+  };
+
+  /** Caras del objeto principal que cierran el resto del cortador (dentro por sus dos lados). */
+  const collectTargetStrictlyInsideCutter = (): ResultPolygon[] => {
+    if (!targetTester || !cutterTester) return [];
+    const group = work.groups.get(targetId);
+    if (!group) return [];
+    const result: ResultPolygon[] = [];
+    for (const faceId of group.faceIds) {
+      const face = work.faces.get(faceId);
+      if (!face || !faceInsideBothSides(face, cutterTester)) continue;
+      const polygon = polygonFromFace(work, face);
+      if (polygon) result.push(polygon);
     }
     return dedupePolygons(result);
   };
@@ -509,7 +535,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     const resultPolys = dedupePolygons(polygons);
     const check = validateResultPolygons(resultPolys);
     if (!check.closed) {
-      return { ok: false, error: `Unión fallida: ${check.error || 'resultado no válido'}.`, resultGroupIds: [] };
+      return { ok: false, error: `Unión fallida: ${check.error || 'resultado no válido.'}`, resultGroupIds: [] };
     }
     const sourceNames = involvedIds.map((id) => ({ name: work.groups.get(id)?.name || 'Objeto' }));
     const name = unionName(sourceNames, 'Unión');
@@ -550,7 +576,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
   if (operation === 'split') {
     const targetOutside = collectTargetOutsideCutter();
     const cutterInside = collectCutterInsideTarget();
-    const targetInside = collectTargetInsideCutter();
+    const targetInside = collectTargetStrictlyInsideCutter();
     const cutterOutside = (() => {
       if (!targetTester || !cutterTester) return [];
       const group = work.groups.get(cutterId);
@@ -577,7 +603,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     if (targetRest.length > 0) {
       const check = validateResultPolygons(targetRest);
       if (!check.closed) {
-        return { ok: false, error: `División fallida: ${check.error}.`, resultGroupIds: [] };
+        return { ok: false, error: `División fallida: ${check.error}`, resultGroupIds: [] };
       }
       pieces.push({
         name: `${work.groups.get(targetId)?.name || 'Objeto'} (resto)`,
@@ -587,7 +613,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     if (cutterRest.length > 0) {
       const check = validateResultPolygons(cutterRest);
       if (!check.closed) {
-        return { ok: false, error: `División fallida: ${check.error}.`, resultGroupIds: [] };
+        return { ok: false, error: `División fallida: ${check.error}`, resultGroupIds: [] };
       }
       pieces.push({
         name: `${work.groups.get(cutterId)?.name || 'Objeto'} (resto)`,
@@ -626,7 +652,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
     }
     const check = validateResultPolygons(targetResult);
     if (!check.closed) {
-      return { ok: false, error: `Recorte fallido: ${check.error}.`, resultGroupIds: [] };
+      return { ok: false, error: `Recorte fallido: ${check.error}`, resultGroupIds: [] };
     }
     const name = work.groups.get(targetId)?.name || 'Objeto recortado';
     const applied = applyResultPieces(model, removeIds, [{ name, polygons: targetResult }]);
@@ -657,7 +683,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
   }
   const check = validateResultPolygons(resultPolys);
   if (!check.closed) {
-    return { ok: false, error: `Resta fallida: ${check.error}.`, resultGroupIds: [] };
+    return { ok: false, error: `Resta fallida: ${check.error}`, resultGroupIds: [] };
   }
   const name = work.groups.get(targetId)?.name || 'Objeto';
   const applied = applyResultPieces(model, [targetId, cutterId], [{ name, polygons: resultPolys }]);

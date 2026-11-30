@@ -180,6 +180,47 @@ describe('Herramientas de sólidos', () => {
     expect(groupSolidVolume(model, result)).toBeCloseTo(24, 5);
   });
 
+  it('resta un cortador enrasado con la tapa y deja un bolsillo abierto', () => {
+    const model = new BRepModel();
+    const a = addBoxGroup(model, 'Bloque', 0, 3, 0, 3, 0, 3);
+    const b = addBoxGroup(model, 'Bolsillo', 1, 2, 1, 2, 2, 3);
+
+    const res = run(model, 'subtract', a, b);
+    expect(res.ok).toBe(true);
+    expect(model.groups.size).toBe(1);
+    const result = res.resultGroupIds[0];
+    expect(isClosedSolid(model, result)).toBe(true);
+    expect(groupSolidVolume(model, result)).toBeCloseTo(26, 5);
+  });
+
+  it('recorta con un cortador enrasado y conserva el cortador', () => {
+    const model = new BRepModel();
+    const a = addBoxGroup(model, 'Bloque', 0, 3, 0, 3, 0, 3);
+    const b = addBoxGroup(model, 'Bolsillo', 1, 2, 1, 2, 0, 1);
+
+    const res = run(model, 'trim', a, b);
+    expect(res.ok).toBe(true);
+    expect(model.groups.size).toBe(2);
+    expect(groupSolidVolume(model, res.resultGroupIds[0])).toBeCloseTo(26, 5);
+    expect(groupSolidVolume(model, b.id)).toBeCloseTo(1, 6);
+  });
+
+  it('divide con un cortador enrasado en el resto y la intersección', () => {
+    const model = new BRepModel();
+    const a = addBoxGroup(model, 'Bloque', 0, 3, 0, 3, 0, 3);
+    const b = addBoxGroup(model, 'Bolsillo', 1, 2, 1, 2, 2, 3);
+
+    const res = run(model, 'split', a, b);
+    expect(res.ok).toBe(true);
+    const volumes = res.resultGroupIds
+      .map((id) => Math.abs(groupSolidVolume(model, id)))
+      .sort((x, y) => x - y);
+    expect(volumes).toHaveLength(2);
+    expect(volumes[0]).toBeCloseTo(1, 5);
+    expect(volumes[1]).toBeCloseTo(26, 5);
+    for (const id of res.resultGroupIds) expect(isClosedSolid(model, id)).toBe(true);
+  });
+
   it('une tres objetos en una sola envolvente exterior', () => {
     const model = new BRepModel();
     const a = addBoxGroup(model, 'A', 0, 2, 0, 2, 0, 2);
