@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { IntersectScope } from '../engine/intersect';
+import type { IntersectScope } from '../engine/intersect';
 
 export interface ContextMenuState {
   x: number;
@@ -18,11 +18,13 @@ interface ContextMenuProps {
   canIntersectFaces: boolean;
   canIntersectSelection: boolean;
   canIntersectContext: boolean;
+  canOpenSolidTools: boolean;
   contextGroupId?: string;
   onClose: () => void;
   onCreateObject: () => void;
   onExplodeObject: (groupId?: string) => void;
   onIntersectFaces: (scope?: IntersectScope) => void;
+  onOpenSolidTools: () => void;
   onDelete: () => void;
   onReverseFace: () => void;
   onSelectConnected: () => void;
@@ -41,11 +43,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   canIntersectFaces,
   canIntersectSelection,
   canIntersectContext,
+  canOpenSolidTools,
   contextGroupId,
   onClose,
   onCreateObject,
   onExplodeObject,
   onIntersectFaces,
+  onOpenSolidTools,
   onDelete,
   onReverseFace,
   onSelectConnected,
@@ -149,6 +153,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               </button>
             </div>
           </div>
+          <div className="menu-sep" />
+        </>
+      )}
+      {canOpenSolidTools && (
+        <>
+          <button type="button" onClick={() => { onOpenSolidTools(); onClose(); }}>
+            Herramientas de sólidos...
+          </button>
           <div className="menu-sep" />
         </>
       )}

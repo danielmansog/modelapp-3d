@@ -11,6 +11,7 @@ interface TopMenuBarProps {
   canCreateObject: boolean;
   canExplodeObject: boolean;
   canIntersectFaces: boolean;
+  canOpenSolidTools: boolean;
   isPerspective: boolean;
   styleState: ViewStyleState;
   onNew: () => void;
@@ -27,6 +28,7 @@ interface TopMenuBarProps {
   onCreateObject: () => void;
   onExplodeObject: () => void;
   onIntersectFaces: () => void;
+  onOpenSolidTools: () => void;
   onReverseSelectedFaces: () => void;
   onToggleStyle: (patch: Partial<ViewStyleState>) => void;
   onSetFaceMode: (mode: FaceDisplayMode) => void;
@@ -46,6 +48,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   canCreateObject,
   canExplodeObject,
   canIntersectFaces,
+  canOpenSolidTools,
   isPerspective,
   styleState,
   onNew,
@@ -62,6 +65,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onCreateObject,
   onExplodeObject,
   onIntersectFaces,
+  onOpenSolidTools,
   onReverseSelectedFaces,
   onToggleStyle,
   onSetFaceMode,
@@ -182,6 +186,13 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                   onClick={() => act(onIntersectFaces)}
                 >
                   <span>Intersecar caras</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canOpenSolidTools}
+                  onClick={() => act(onOpenSolidTools)}
+                >
+                  <span>Herramientas de sólidos...</span>
                 </button>
                 <div className="menu-sep" />
                 <button type="button" onClick={() => act(onReverseSelectedFaces)}>

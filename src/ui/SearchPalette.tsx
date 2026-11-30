@@ -65,6 +65,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
       { id: 'a-create-object', label: 'Crear objeto con la selección', category: 'Edición', shortcut: 'Ctrl+G', action: () => onAction('createObject') },
       { id: 'a-explode-object', label: 'Explotar objeto', category: 'Edición', shortcut: 'Ctrl+Shift+G', action: () => onAction('explodeObject') },
       { id: 'a-intersect-faces', label: 'Intersecar caras', category: 'Edición', action: () => onAction('intersectFaces') },
+      { id: 'a-solid-tools', label: 'Herramientas de sólidos...', category: 'Edición', action: () => onAction('solidTools') },
       { id: 'a-import', label: 'Importar objeto 3D...', category: 'Archivo', shortcut: 'Ctrl+I', action: () => onAction('importObject') },
     ],
     [onAction, onSelectTool, onSelectView]

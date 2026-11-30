@@ -14,6 +14,8 @@ import { getSelectedCurves, setCurveSegments } from './engine/curves';
 import { exportGLBBase64, exportOBJ, exportSTL } from './engine/exporters';
 import { importObjectIntoModel } from './engine/importers';
 import { intersectFaces, IntersectScope } from './engine/intersect';
+import { executeSolidTools } from './engine/solidTools';
+import type { SolidOperation } from './engine/solidTools';
 import {
   addGroupToSelection,
   clearSelection,
@@ -30,6 +32,7 @@ import { MeasurementsBox } from './ui/MeasurementsBox';
 import { StatusBar } from './ui/StatusBar';
 import { SearchPalette } from './ui/SearchPalette';
 import { ContextMenu, ContextMenuState } from './ui/ContextMenu';
+import { SolidToolsDialog, SolidGroupOption } from './ui/SolidToolsDialog';
 import { UnsavedChangesDialog } from './ui/UnsavedChangesDialog';
 
 declare global {
@@ -109,6 +112,10 @@ export const App: React.FC = () => {
   const [tooltip, setTooltip] = useState<{ x: number; y: number; label: string; color: string } | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [solidDialog, setSolidDialog] = useState<{ groupIds: string[]; targetId?: string } | null>(
+    null
+  );
+  const [solidDialogError, setSolidDialogError] = useState<string | null>(null);
 
   const [fileName, setFileName] = useState('Sin título');
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -687,6 +694,54 @@ export const App: React.FC = () => {
     [collectSelectedFaceIds, handleModelMutated, refreshView]
   );
 
+  const handleOpenSolidTools = useCallback((fromGroupId?: string) => {
+    const model = modelRef.current;
+    const ids = new Set(getSelectedGroupIds(model, selectionRef.current));
+    if (fromGroupId && model.groups.has(fromGroupId)) ids.add(fromGroupId);
+    const existing = Array.from(ids).filter((id) => model.groups.has(id));
+    if (existing.length < 2) {
+      setStatusText(
+        'Selecciona al menos dos objetos cerrados para usar las herramientas de sólidos.'
+      );
+      return;
+    }
+    const targetId =
+      fromGroupId && existing.includes(fromGroupId) ? fromGroupId : existing[0];
+    setSolidDialogError(null);
+    setSolidDialog({ groupIds: existing, targetId });
+  }, []);
+
+  const handleRunSolidTools = useCallback(
+    (operation: SolidOperation, targetGroupId: string, cutterGroupId: string) => {
+      if (!solidDialog) return;
+      const groupIds =
+        operation === 'union' ? solidDialog.groupIds : [targetGroupId, cutterGroupId];
+      const result = executeSolidTools(modelRef.current, {
+        operation,
+        groupIds,
+        targetGroupId,
+        cutterGroupId,
+      });
+
+      if (!result.ok) {
+        setSolidDialogError(result.error || 'No se pudo completar la operación de sólidos.');
+        setStatusText(result.error || 'No se pudo completar la operación de sólidos.');
+        return;
+      }
+
+      setSolidDialogError(null);
+      clearSelection(selectionRef.current);
+      for (const groupId of result.resultGroupIds) {
+        addGroupToSelection(modelRef.current, groupId, selectionRef.current);
+      }
+      handleModelMutated(true);
+      refreshView();
+      setSolidDialog(null);
+      setStatusText(result.message || 'Operación de sólidos completada.');
+    },
+    [handleModelMutated, refreshView, solidDialog]
+  );
+
   const handleReverseSelectedFaces = useCallback(() => {
     if (selectionRef.current.faces.size === 0) return;
     for (const fid of selectionRef.current.faces) {
@@ -908,12 +963,14 @@ export const App: React.FC = () => {
       else if (actionId === 'createObject') handleCreateObject();
       else if (actionId === 'explodeObject') handleExplodeObject();
       else if (actionId === 'intersectFaces') handleIntersectFaces();
+      else if (actionId === 'solidTools') handleOpenSolidTools();
     },
     [
       handleCreateObject,
       handleExplodeObject,
       handleImport,
       handleIntersectFaces,
+      handleOpenSolidTools,
       handleRedo,
       handleUndo,
       handleUpdateStyle,
@@ -943,6 +1000,16 @@ export const App: React.FC = () => {
       })?.id
     : undefined;
 
+  const solidToolCandidateIds = new Set(selectedGroupIds);
+  if (contextGroupId) solidToolCandidateIds.add(contextGroupId);
+  const canOpenSolidTools = solidToolCandidateIds.size >= 2;
+  const solidDialogGroups: SolidGroupOption[] = solidDialog
+    ? solidDialog.groupIds
+        .map((id) => modelRef.current.groups.get(id))
+        .filter(Boolean)
+        .map((group) => ({ id: group!.id, name: group!.name }))
+    : [];
+
   return (
     <div className="app-shell">
       <TopMenuBar
@@ -953,6 +1020,7 @@ export const App: React.FC = () => {
         canCreateObject={selectedElementCount > 0}
         canExplodeObject={selectedGroupIds.size > 0}
         canIntersectFaces={canIntersectFaces}
+        canOpenSolidTools={selectedGroupIds.size >= 2}
         isPerspective={isPerspective}
         styleState={styleState}
         onNew={handleNew}
@@ -969,6 +1037,7 @@ export const App: React.FC = () => {
         onCreateObject={handleCreateObject}
         onExplodeObject={() => handleExplodeObject()}
         onIntersectFaces={() => handleIntersectFaces()}
+        onOpenSolidTools={() => handleOpenSolidTools()}
         onReverseSelectedFaces={handleReverseSelectedFaces}
         onToggleStyle={handleUpdateStyle}
         onSetFaceMode={(mode: FaceDisplayMode) => handleUpdateStyle({ faceMode: mode })}
@@ -1125,10 +1194,12 @@ export const App: React.FC = () => {
         canIntersectFaces={canIntersectFaces}
         canIntersectSelection={selectedFaceIdsForIntersect.size >= 2}
         canIntersectContext={selectedFaceIdsForIntersect.size >= 1 || Boolean(contextMenu?.faceId)}
+        canOpenSolidTools={canOpenSolidTools}
         contextGroupId={contextGroupId}
         onCreateObject={handleCreateObject}
         onExplodeObject={(groupId) => handleExplodeObject(groupId)}
         onIntersectFaces={(scope) => handleIntersectFaces(scope, contextMenu?.faceId)}
+        onOpenSolidTools={() => handleOpenSolidTools(contextGroupId)}
         onClose={() => setContextMenu(null)}
         onDelete={() => {
           const sel = selectionRef.current;
@@ -1199,6 +1270,18 @@ export const App: React.FC = () => {
         onChamferEdge={() => selectTool('chamfer')}
         onFilletEdge={() => selectTool('fillet')}
         onZoomExtents={handleZoomExtents}
+      />
+
+      <SolidToolsDialog
+        open={solidDialog !== null}
+        groups={solidDialogGroups}
+        initialTargetId={solidDialog?.targetId}
+        error={solidDialogError}
+        onClose={() => {
+          setSolidDialog(null);
+          setSolidDialogError(null);
+        }}
+        onRun={handleRunSolidTools}
       />
 
       <UnsavedChangesDialog

@@ -85,15 +85,20 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      extrusiones simples) y transformar
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
-  exporters.ts       triangulateFace (earcut) + exportación OBJ / STL / GLB
+  triangulate.ts     triangulación de caras (con huecos) mediante earcut; la comparten la
+                     exportación y las operaciones de sólidos
+  exporters.ts       exportación OBJ / STL / GLB
   importers.ts       importación de mallas (OBJ/STL/GLB…) al B-Rep; cada importación se
                      envuelve automáticamente en un objeto (grupo)
   groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
                      cuadro de selección y deducir objetos seleccionados
   intersect.ts       intersección de caras (Intersect Faces): corta caras no coplanares, imprime
                      contornos coplanares y divide las caras afectadas por contexto de objeto
+  solidTools.ts      operaciones booleanas sobre objetos cerrados: unir (envolvente exterior),
+                     restar, recortar, intersecar y dividir; valida el resultado antes de aplicarlo
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer, groups, orientation, math, curves e intersect (*.test.ts)
+  __tests__/         kernel, chamfer, groups, orientation, math, curves, intersect y
+                     solidTools (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
@@ -103,7 +108,7 @@ src/viewport/
   ProceduralTextures.ts texturas procedurales de los materiales
   tools/             herramientas interactivas (ver abajo)
 src/ui/              componentes React: TopMenuBar, LeftToolbar, RightPanels, MeasurementsBox
-                     (VCB), StatusBar, SearchPalette (Ctrl+K), ContextMenu,
+                     (VCB), StatusBar, SearchPalette (Ctrl+K), ContextMenu, SolidToolsDialog,
                      UnsavedChangesDialog, Icons, toolCursors
 src/styles/app.css   estilos globales
 ```
@@ -185,6 +190,31 @@ Al empujar/tirar una de las caras divididas de una superficie coplanar, los bord
 la cara vecina coplanar se quedan en su sitio y reciben una pared nueva; los demás bordes se mueven
 con la tapa. Así las caras laterales acompañan al desplazamiento (escalón limpio) en vez de
 duplicarse como paredes laterales sobrantes.
+
+## Herramientas de sólidos
+
+Comando **Herramientas de sólidos...** (menú Edición, clic derecho y Ctrl+K), disponible con dos o
+más objetos seleccionados (o uno seleccionado y otro bajo el clic derecho). Abre un diálogo donde
+se eligen el objeto principal y el cortador. Solo opera con objetos (`EntityGroup`) que sean
+sólidos cerrados: `isClosedSolid` comprueba que cada arista dirigida tenga su opuesta.
+
+- **Unir**: envolvente exterior de todos los objetos elegidos; elimina las caras interiores y deja
+  un solo objeto.
+- **Restar**: quita el cortador del objeto principal y elimina el cortador del modelo.
+- **Recortar**: igual que restar, pero conserva el cortador.
+- **Intersecar**: conserva únicamente el volumen común.
+- **Dividir**: separa el resto del objeto principal, el resto del cortador y la intersección en
+  tres objetos distintos.
+
+`solidTools.ts` clona el modelo, ejecuta `intersectFaces` sobre las caras implicadas y clasifica
+cada fragmento con un punto interior desplazado a un lado de la cara: hacia fuera para unir y hacia
+dentro para el resto de operaciones. La pertenencia al otro sólido se resuelve con el ángulo sólido
+de sus triángulos (soporta objetos no convexos y cavidades), no con rayos. Los polígonos resultantes
+se validan (superficie cerrada y volumen) antes de tocar el modelo real; después se importan con
+`importRawFaces`, se crean los objetos, se sueldan y se fusionan las caras coplanares. Si algo falla,
+el modelo se restaura desde el snapshot de seguridad y no se pierde nada. Al terminar se seleccionan
+los objetos resultado. Las operaciones no conservan curvas, guías ni el suavizado de las aristas de
+los objetos originales: el resultado es geometría B-Rep nueva.
 
 ## Herramientas interactivas
 
