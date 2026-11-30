@@ -15,7 +15,7 @@ import {
 } from '../../engine/math';
 import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
-import { moveEntities, rotateEntities, scaleEntities } from '../../engine/transforms';
+import { collectAffectedVertices, moveEntities, rotateEntities, scaleEntities } from '../../engine/transforms';
 import { addGroupToSelection } from '../../engine/groups';
 import { projectRayOntoLine } from '../../engine/inference';
 import {
@@ -541,7 +541,8 @@ export class RotateTool implements ModelingTool {
 export class ScaleTool implements ModelingTool {
   id = 'scale' as const;
   name = 'Escala';
-  defaultStatus = 'Selecciona entidades y arrastra los tiradores verdes para escalar. Escribe factor + Enter.';
+  defaultStatus =
+    'Selecciona entidades y arrastra los tiradores verdes para escalar desde el centro (Ctrl: desde el extremo opuesto). Escribe factor + Enter.';
   vcbLabel = 'Escala';
 
   private activeHandleIdx = -1;
@@ -551,6 +552,11 @@ export class ScaleTool implements ModelingTool {
   private bbox: { min: Vec3; max: Vec3 } | null = null;
   private handles: Vec3[] = [];
   private currentFactor = 1;
+  /** Ctrl pulsado: el pivote es el punto opuesto al tirador en vez del centro. */
+  private fromOpposite = false;
+  /** Posiciones originales de los vértices afectados mientras se previsualiza el escalado. */
+  private originalPositions: Map<string, Vec3> | null = null;
+  private dragBox: { min: Vec3; max: Vec3 } | null = null;
 
   private rebuildBox(ctx: ToolContext): void {
     const sel =
@@ -558,23 +564,24 @@ export class ScaleTool implements ModelingTool {
         ? ctx.selection
         : undefined;
     this.bbox = sel ? ctx.model.getBoundingBox(sel) : null;
-    this.handles = [];
-    if (!this.bbox) return;
+    this.handles = this.bbox ? ScaleTool.handlesFor(this.bbox) : [];
+  }
 
-    const { min, max } = this.bbox;
+  private static handlesFor(box: { min: Vec3; max: Vec3 }): Vec3[] {
+    const { min, max } = box;
     const xs = [min.x, (min.x + max.x) * 0.5, max.x];
     const ys = [min.y, (min.y + max.y) * 0.5, max.y];
     const zs = [min.z, (min.z + max.z) * 0.5, max.z];
-
+    const handles: Vec3[] = [];
     // 8 corners + 6 face centers
     for (const ix of [0, 2]) {
       for (const iy of [0, 2]) {
         for (const iz of [0, 2]) {
-          this.handles.push({ x: xs[ix], y: ys[iy], z: zs[iz] });
+          handles.push({ x: xs[ix], y: ys[iy], z: zs[iz] });
         }
       }
     }
-    this.handles.push(
+    handles.push(
       { x: xs[0], y: ys[1], z: zs[1] },
       { x: xs[2], y: ys[1], z: zs[1] },
       { x: xs[1], y: ys[0], z: zs[1] },
@@ -582,6 +589,7 @@ export class ScaleTool implements ModelingTool {
       { x: xs[1], y: ys[1], z: zs[0] },
       { x: xs[1], y: ys[1], z: zs[2] }
     );
+    return handles;
   }
 
   activate(ctx: ToolContext): void {
@@ -591,18 +599,90 @@ export class ScaleTool implements ModelingTool {
 
   private updateOverlay(ctx: ToolContext): void {
     const ov = createEmptyOverlay();
-    if (this.bbox) {
+    const box = this.dragBox ?? this.bbox;
+    if (box) {
       ov.scaleBox = {
-        min: this.bbox.min,
-        max: this.bbox.max,
-        handles: this.handles,
-        hoveredHandleIdx: this.hoveredHandleIdx,
+        min: box.min,
+        max: box.max,
+        handles: this.dragBox ? ScaleTool.handlesFor(this.dragBox) : this.handles,
+        hoveredHandleIdx: this.activeHandleIdx >= 0 ? this.activeHandleIdx : this.hoveredHandleIdx,
       };
     }
     ctx.setOverlay(ov);
   }
 
-  onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult, ndcX: number, ndcY: number): void {
+  private boxCenter(): Vec3 | null {
+    if (!this.bbox) return null;
+    return {
+      x: (this.bbox.min.x + this.bbox.max.x) * 0.5,
+      y: (this.bbox.min.y + this.bbox.max.y) * 0.5,
+      z: (this.bbox.min.z + this.bbox.max.z) * 0.5,
+    };
+  }
+
+  /** Centro de la caja o, con Ctrl, el punto opuesto al tirador activo. */
+  private computePivot(): Vec3 | null {
+    const center = this.boxCenter();
+    if (!center || !this.startHandlePos) return center;
+    if (!this.fromOpposite) return center;
+    const h = this.startHandlePos;
+    return { x: 2 * center.x - h.x, y: 2 * center.y - h.y, z: 2 * center.z - h.z };
+  }
+
+  /** Factores por eje: uniformes en las esquinas, solo el eje del tirador en las caras. */
+  private computeFactors(): Vec3 {
+    const f = this.currentFactor;
+    if (this.activeHandleIdx < 8 || !this.startHandlePos || !this.pivot) return { x: f, y: f, z: f };
+    return {
+      x: Math.abs(this.startHandlePos.x - this.pivot.x) > 1e-4 ? f : 1,
+      y: Math.abs(this.startHandlePos.y - this.pivot.y) > 1e-4 ? f : 1,
+      z: Math.abs(this.startHandlePos.z - this.pivot.z) > 1e-4 ? f : 1,
+    };
+  }
+
+  /** Coloca los vértices en su posición escalada (sin soldar) para ver el resultado en vivo. */
+  private applyPreview(ctx: ToolContext): void {
+    if (!this.pivot || !this.bbox) return;
+    if (!this.originalPositions) {
+      this.originalPositions = new Map();
+      for (const vid of collectAffectedVertices(ctx.model, ctx.selection)) {
+        const v = ctx.model.vertices.get(vid);
+        if (v) this.originalPositions.set(vid, { ...v.p });
+      }
+    }
+    const pivot = this.pivot;
+    const k = this.computeFactors();
+    const sc = (p: Vec3): Vec3 => ({
+      x: pivot.x + (p.x - pivot.x) * k.x,
+      y: pivot.y + (p.y - pivot.y) * k.y,
+      z: pivot.z + (p.z - pivot.z) * k.z,
+    });
+    for (const [vid, p] of this.originalPositions) {
+      const v = ctx.model.vertices.get(vid);
+      if (v) v.p = sc(p);
+    }
+    const a = sc(this.bbox.min);
+    const b = sc(this.bbox.max);
+    this.dragBox = {
+      min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: Math.min(a.z, b.z) },
+      max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: Math.max(a.z, b.z) },
+    };
+    ctx.refreshModelView();
+  }
+
+  /** Devuelve los vértices a su sitio tras la previsualización. */
+  private restorePreview(ctx: ToolContext): void {
+    if (this.originalPositions) {
+      for (const [vid, p] of this.originalPositions) {
+        const v = ctx.model.vertices.get(vid);
+        if (v) v.p = { ...p };
+      }
+    }
+    this.originalPositions = null;
+    this.dragBox = null;
+  }
+
+  onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
     if (e.button !== 0) return;
     if (!this.bbox) {
       if (inf.faceId) {
@@ -619,22 +699,13 @@ export class ScaleTool implements ModelingTool {
 
     if (this.activeHandleIdx < 0 && this.hoveredHandleIdx >= 0) {
       this.activeHandleIdx = this.hoveredHandleIdx;
-      const h = this.handles[this.activeHandleIdx];
-      const center = {
-        x: (this.bbox.min.x + this.bbox.max.x) * 0.5,
-        y: (this.bbox.min.y + this.bbox.max.y) * 0.5,
-        z: (this.bbox.min.z + this.bbox.max.z) * 0.5,
-      };
-      // Opposite point through center
-      this.pivot = {
-        x: 2 * center.x - h.x,
-        y: 2 * center.y - h.y,
-        z: 2 * center.z - h.z,
-      };
-      this.startHandlePos = { ...h };
+      this.startHandlePos = { ...this.handles[this.activeHandleIdx] };
+      this.fromOpposite = e.ctrlKey;
+      this.pivot = this.computePivot();
       this.currentFactor = 1;
-      void ndcX;
-      void ndcY;
+      ctx.callbacks.onStatusChange(
+        'Mueve el ratón para escalar y haz clic (o suelta) para terminar. Ctrl: desde el extremo opuesto. Esc: cancelar.'
+      );
     } else if (this.activeHandleIdx >= 0) {
       this.commit(ctx);
     }
@@ -668,6 +739,11 @@ export class ScaleTool implements ModelingTool {
       return;
     }
 
+    if (e.ctrlKey !== this.fromOpposite) {
+      this.fromOpposite = e.ctrlKey;
+      this.pivot = this.computePivot();
+    }
+
     if (this.pivot && this.startHandlePos) {
       const dir = sub3(this.startHandlePos, this.pivot);
       const baseLen = len3(dir);
@@ -680,6 +756,8 @@ export class ScaleTool implements ModelingTool {
       const curLen = dot3(sub3(pt, this.pivot), axisDir);
       this.currentFactor = Math.max(0.05, curLen / baseLen);
       ctx.callbacks.onVCBChange('Escala', this.currentFactor.toFixed(2));
+      this.applyPreview(ctx);
+      this.updateOverlay(ctx);
     }
   }
 
@@ -691,22 +769,19 @@ export class ScaleTool implements ModelingTool {
 
   private commit(ctx: ToolContext): void {
     if (!this.pivot || !this.startHandlePos) return;
-    const dx = Math.abs(this.startHandlePos.x - this.pivot.x) > 1e-4 ? this.currentFactor : 1;
-    const dy = Math.abs(this.startHandlePos.y - this.pivot.y) > 1e-4 ? this.currentFactor : 1;
-    const dz = Math.abs(this.startHandlePos.z - this.pivot.z) > 1e-4 ? this.currentFactor : 1;
-    const isCorner = this.activeHandleIdx < 8;
-    const factors = isCorner
-      ? { x: this.currentFactor, y: this.currentFactor, z: this.currentFactor }
-      : { x: dx, y: dy, z: dz };
-
-    scaleEntities(ctx.model, ctx.selection, this.pivot, factors);
-    ctx.callbacks.onModelMutated(true);
+    const factors = this.computeFactors();
+    this.restorePreview(ctx);
+    if (Math.abs(this.currentFactor - 1) > 1e-6) {
+      scaleEntities(ctx.model, ctx.selection, this.pivot, factors);
+      ctx.callbacks.onModelMutated(true);
+    }
     ctx.refreshModelView();
     this.activeHandleIdx = -1;
     this.pivot = null;
     this.startHandlePos = null;
     this.rebuildBox(ctx);
     this.updateOverlay(ctx);
+    ctx.callbacks.onStatusChange(this.defaultStatus);
   }
 
   onVCBSubmit(ctx: ToolContext, raw: string): boolean {
@@ -735,16 +810,32 @@ export class ScaleTool implements ModelingTool {
   }
 
   cancel(ctx: ToolContext): void {
+    const wasDragging = this.activeHandleIdx >= 0;
+    const wasPreviewing = this.originalPositions !== null;
+    this.restorePreview(ctx);
+    if (wasPreviewing) ctx.refreshModelView();
+    this.activeHandleIdx = -1;
+    this.pivot = null;
+    this.startHandlePos = null;
+    this.currentFactor = 1;
+    ctx.callbacks.onVCBChange(this.vcbLabel, '');
+    ctx.callbacks.onStatusChange(this.defaultStatus);
+    // Esc a mitad de escalado: se deshace la previsualización y los tiradores siguen visibles.
+    if (wasDragging) this.updateOverlay(ctx);
+    else ctx.clearOverlay();
+  }
+
+  deactivate(ctx: ToolContext): void {
+    const wasPreviewing = this.originalPositions !== null;
+    this.restorePreview(ctx);
+    if (wasPreviewing) ctx.refreshModelView();
     this.activeHandleIdx = -1;
     this.pivot = null;
     this.startHandlePos = null;
     ctx.clearOverlay();
   }
-
-  deactivate(ctx: ToolContext): void {
-    this.cancel(ctx);
-  }
 }
+
 
 export class PaintTool implements ModelingTool {
   id = 'paint' as const;

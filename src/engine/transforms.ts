@@ -2,7 +2,7 @@ import { BRepModel } from './model';
 import { SelectionState, Vec3 } from './types';
 import { add3, cross3, dot3, normalize3, scale3, sub3 } from './math';
 
-function collectAffectedVertices(model: BRepModel, selection: SelectionState): Set<string> {
+export function collectAffectedVertices(model: BRepModel, selection: SelectionState): Set<string> {
   const vertIds = new Set<string>();
   for (const eId of selection.edges) {
     const e = model.edges.get(eId);
