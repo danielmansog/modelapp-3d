@@ -98,8 +98,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   solidTools.ts      operaciones booleanas sobre objetos cerrados: unir (envolvente exterior),
                      restar, recortar, intersecar y dividir; valida el resultado antes de aplicarlo
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer, groups, orientation, math, curves, intersect y
-                     solidTools (*.test.ts)
+  __tests__/         kernel, chamfer, groups, orientation, math, curves, intersect,
+                     solidTools y triangulate (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de

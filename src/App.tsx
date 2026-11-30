@@ -116,6 +116,9 @@ export const App: React.FC = () => {
     null
   );
   const [solidDialogError, setSolidDialogError] = useState<string | null>(null);
+  /** Con el diálogo de sólidos abierto se ignoran los atajos globales (deshacer, borrar…). */
+  const solidDialogOpenRef = useRef(false);
+  solidDialogOpenRef.current = solidDialog !== null;
 
   const [fileName, setFileName] = useState('Sin título');
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -716,12 +719,25 @@ export const App: React.FC = () => {
       if (!solidDialog) return;
       const groupIds =
         operation === 'union' ? solidDialog.groupIds : [targetGroupId, cutterGroupId];
-      const result = executeSolidTools(modelRef.current, {
-        operation,
-        groupIds,
-        targetGroupId,
-        cutterGroupId,
-      });
+      // La operación trabaja sobre una copia y restaura el modelo si falla al aplicarse; aun así,
+      // ante un error inesperado se vuelve al estado previo y se informa en el diálogo.
+      const backup = modelRef.current.serialize();
+      let result: ReturnType<typeof executeSolidTools>;
+      try {
+        result = executeSolidTools(modelRef.current, {
+          operation,
+          groupIds,
+          targetGroupId,
+          cutterGroupId,
+        });
+      } catch (error) {
+        modelRef.current.deserialize(backup);
+        refreshView();
+        const message = `Error inesperado en la operación de sólidos: ${(error as Error).message}`;
+        setSolidDialogError(message);
+        setStatusText(message);
+        return;
+      }
 
       if (!result.ok) {
         setSolidDialogError(result.error || 'No se pudo completar la operación de sólidos.');
@@ -790,6 +806,8 @@ export const App: React.FC = () => {
   // Global keyboard shortcuts & SketchUp auto-VCB numeric capture
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // El diálogo de sólidos atiende su propio Escape; el resto de teclas no debe tocar el modelo.
+      if (solidDialogOpenRef.current) return;
       const target = e.target as HTMLElement | null;
       const inInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
 

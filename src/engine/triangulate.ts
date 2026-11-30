@@ -11,7 +11,11 @@ export interface TriangulatedFace {
 
 /**
  * Triangula una cara plana (con huecos) para render, exportación o pruebas de sólidos.
- * Los triángulos conservan el sentido antihorario de la cara respecto a su normal.
+ *
+ * Los triángulos salen siempre en sentido antihorario respecto a `face.normal`, sea cual sea el
+ * sentido de los bucles: earcut devuelve sus triángulos con una orientación fija (antihoraria) en
+ * el plano 2D, y la base (u, v) de `planeBasis` cumple u × v = normal. Si cambia cualquiera de las
+ * dos cosas, revisa los consumidores (render, exportadores y `buildSolidTester`).
  */
 export function triangulateFace(model: BRepModel, face: Face): TriangulatedFace | null {
   const outerPts = face.outerLoop.map((id) => model.vertices.get(id)?.p).filter(Boolean) as Vec3[];
