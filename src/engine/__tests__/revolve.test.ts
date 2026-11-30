@@ -339,4 +339,39 @@ describe('Figuras de revolución', () => {
     expect(vertical.every((e) => !e.soft)).toBe(true);
     expect(flat.every((e) => e.soft)).toBe(true);
   });
+
+  it('un perfil con un vértice en el eje deja las tapas con todas sus aristas visibles', () => {
+    for (const reversed of [false, true]) {
+      const model = new BRepModel();
+      const source = model.addPolygonFace([
+        { x: 0, y: 0, z: 0 },
+        { x: 2, y: 0, z: 0 },
+        { x: 2, y: 0, z: 3 },
+      ])!;
+      if (reversed) model.reverseFace(source.id);
+      revolveProfiles(
+        model,
+        profilesFromFaces(model, [source.id]),
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 0, z: 1 },
+        Math.PI * 1.5,
+        24
+      );
+
+      expectSolid(model);
+      const caps = Array.from(model.faces.values()).filter((f) => {
+        const pts = f.outerLoop.map((id) => model.vertices.get(id)!.p);
+        return (
+          pts.every((p) => Math.abs(p.y) < 1e-9) || pts.every((p) => Math.abs(p.x) < 1e-9)
+        );
+      });
+      expect(caps).toHaveLength(2);
+      for (const cap of caps) {
+        for (const edgeId of model.getFaceBoundingEdgeIds(cap)) {
+          const edge = model.edges.get(edgeId)!;
+          expect(edge.soft || edge.smooth, `arista de tapa oculta (invertido: ${reversed})`).toBeFalsy();
+        }
+      }
+    }
+  });
 });

@@ -304,6 +304,22 @@ export function buildRevolveMesh(
         const smoothRingA = innerRingA && bandSmooth;
         const smoothRingB = innerRingB && bandSmooth;
 
+        // Si un extremo del tramo está sobre el eje, su anillo se reduce a un
+        // punto y el tramo es un único triángulo: la diagonal coincide entonces
+        // con la arista del perfil en el otro anillo y debe llevar su flag (en
+        // los bordes de las tapas, visible), no el de diagonal oculta.
+        const iOnAxis = dist3(a, d) <= EPS;
+        const nextOnAxis = dist3(b, c) <= EPS;
+        if (iOnAxis && nextOnAxis) continue;
+        if (iOnAxis) {
+          pushFace([a, b, c], [], [[smoothRingA, smoothAtNext, smoothRingB]]);
+          continue;
+        }
+        if (nextOnAxis) {
+          pushFace([a, c, d], [], [[smoothRingA, smoothRingB, smoothAtI]]);
+          continue;
+        }
+
         if (triangleArea(a, b, c) > 1e-12) {
           pushFace([a, b, c], [], [[smoothRingA, smoothAtNext, true]]);
         }
