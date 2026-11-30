@@ -1,4 +1,4 @@
-import { InferenceResult, Vec3 } from '../../engine/types';
+import { InferenceResult, Plane, Vec3 } from '../../engine/types';
 import {
   add3,
   cross3,
@@ -12,8 +12,32 @@ import {
   planeBasis,
   scale3,
   sub3,
+  viewAlignedAxisNormal,
 } from '../../engine/math';
 import { ModelingTool, ToolContext, createEmptyOverlay } from './ToolContext';
+
+/** Plano de ejes que la cámara ve más de frente (dirección del centro de la vista). */
+function viewPlaneNormal(ctx: ToolContext): Vec3 {
+  return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
+}
+
+/**
+ * Plano de dibujo de las formas (rectángulo, círculo, arco): antes del primer clic, el
+ * plano de ejes por el origen que se ve más de frente; después, el plano de la forma por
+ * su primer punto. Las caras bajo el cursor siguen teniendo prioridad en la inferencia.
+ */
+function drawingPlane(ctx: ToolContext, start: Vec3 | null, normal: Vec3): Plane {
+  if (!start) {
+    const n = viewPlaneNormal(ctx);
+    return { normal: n, d: 0 };
+  }
+  return { normal, d: -dot3(normal, start) };
+}
+
+/** Normal del plano para el primer clic: la de la cara inferida o, si no hay, la de la vista. */
+function startNormal(ctx: ToolContext, inf: InferenceResult): Vec3 {
+  return inf.normal ? normalize3(inf.normal) : viewPlaneNormal(ctx);
+}
 
 export class LineTool implements ModelingTool {
   id = 'line' as const;
@@ -134,8 +158,12 @@ export class RectangleTool implements ModelingTool {
     return [p1, p2, p3, p4];
   }
 
-  private resolveBasis(inf: InferenceResult): void {
-    const n = inf.normal ? normalize3(inf.normal) : { x: 0, y: 0, z: 1 };
+  getConstraintPlane(ctx: ToolContext): Plane | null {
+    return drawingPlane(ctx, this.corner1, this.planeNormal);
+  }
+
+  private resolveBasis(ctx: ToolContext, inf: InferenceResult): void {
+    const n = startNormal(ctx, inf);
     this.planeNormal = n;
     if (Math.abs(n.z) > 0.99) {
       this.uAxis = { x: 1, y: 0, z: 0 };
@@ -157,7 +185,7 @@ export class RectangleTool implements ModelingTool {
     if (e.button !== 0) return;
     if (!this.corner1) {
       this.corner1 = { ...inf.point };
-      this.resolveBasis(inf);
+      this.resolveBasis(ctx, inf);
       ctx.callbacks.onStatusChange('Haz clic en la esquina opuesta o escribe ancho, largo y pulsa Enter.');
       return;
     }
@@ -250,6 +278,10 @@ export class CircleTool implements ModelingTool {
     this.name = name;
   }
 
+  getConstraintPlane(ctx: ToolContext): Plane | null {
+    return drawingPlane(ctx, this.center, this.normal);
+  }
+
   private buildPoints(center: Vec3, radius: number): Vec3[] {
     const { u, v } = planeBasis(this.normal);
     const pts: Vec3[] = [];
@@ -264,7 +296,7 @@ export class CircleTool implements ModelingTool {
     if (e.button !== 0) return;
     if (!this.center) {
       this.center = { ...inf.point };
-      this.normal = inf.normal ? normalize3(inf.normal) : { x: 0, y: 0, z: 1 };
+      this.normal = startNormal(ctx, inf);
       ctx.callbacks.onStatusChange('Arrastra para definir el radio o escribe una medida y pulsa Enter.');
       return;
     }
@@ -333,6 +365,10 @@ export class ArcTool implements ModelingTool {
   private normal: Vec3 = { x: 0, y: 0, z: 1 };
   private segments = 16;
 
+  getConstraintPlane(ctx: ToolContext): Plane | null {
+    return drawingPlane(ctx, this.p1, this.normal);
+  }
+
   private buildArcPoints(p1: Vec3, p2: Vec3, bulgePt: Vec3): Vec3[] {
     const chord = sub3(p2, p1);
     const cLen = len3(chord);
@@ -374,7 +410,7 @@ export class ArcTool implements ModelingTool {
     if (e.button !== 0) return;
     if (!this.p1) {
       this.p1 = { ...inf.point };
-      this.normal = inf.normal ? normalize3(inf.normal) : { x: 0, y: 0, z: 1 };
+      this.normal = startNormal(ctx, inf);
       ctx.callbacks.onStatusChange('Haz clic en el punto final del arco.');
       return;
     }

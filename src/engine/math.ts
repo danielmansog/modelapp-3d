@@ -117,6 +117,20 @@ export function planeBasis(normal: Vec3): { origin: Vec3; u: Vec3; v: Vec3 } {
   return { origin: { x: 0, y: 0, z: 0 }, u, v };
 }
 
+/**
+ * Normal del plano de ejes (rojo-verde, rojo-azul o verde-azul) que se ve más de frente
+ * mirando en la dirección `viewDir`. El suelo conserva siempre +Z; los planos verticales
+ * miran hacia la cámara para que la cara frontal quede visible.
+ */
+export function viewAlignedAxisNormal(viewDir: Vec3): Vec3 {
+  const ax = Math.abs(viewDir.x);
+  const ay = Math.abs(viewDir.y);
+  const az = Math.abs(viewDir.z);
+  if (az >= ax && az >= ay) return { x: 0, y: 0, z: 1 };
+  if (ax >= ay) return { x: viewDir.x > 0 ? -1 : 1, y: 0, z: 0 };
+  return { x: 0, y: viewDir.y > 0 ? -1 : 1, z: 0 };
+}
+
 export function projectTo2D(p: Vec3, origin: Vec3, u: Vec3, v: Vec3): Vec2 {
   const rel = sub3(p, origin);
   return { x: dot3(rel, u), y: dot3(rel, v) };

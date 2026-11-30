@@ -134,6 +134,10 @@ opcionalmente `onDoubleClick`, `onVCBSubmit` (texto del cuadro de medidas), `can
 `ctx.setOverlay(createEmptyOverlay() + previewEdges/previewQuads/previewLoop)`.
 Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`.
 
+Plano de dibujo de rectángulo, círculo/polígono y arco: la cara bajo el cursor si la hay; si no,
+el plano de ejes por el origen que la cámara ve más de frente (`viewAlignedAxisNormal` en
+`math.ts`, vía `getConstraintPlane`). Tras el primer clic el plano queda fijo por ese punto.
+
 Archivos: `SelectTool.ts`, `DrawTools.ts` (línea, rectángulo, círculo/polígono, arco),
 `ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),
 `MeasureTools.ts` (medir, transportador, acotación, orbitar, desplazar, zoom),
