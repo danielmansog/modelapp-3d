@@ -83,8 +83,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   curves.ts          curvas (círculo/polígono y arco): validar (`getCurveLayout`), registrar al
                      dibujar (`attachCurve`), cambiar segmentos (`setCurveSegments`, también en
                      extrusiones simples) y transformar
-  inference.ts       motor de inferencias (puntos finales, medios, ejes, caras y continuidad de
-                     aristas/guías) y picking de caras
+  inference.ts       motor de inferencias (puntos finales, medios, ejes, caras, continuidad y
+                     perpendicular de aristas/guías) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
   triangulate.ts     triangulación de caras (con huecos) mediante earcut; la comparten la
                      exportación y las operaciones de sólidos
@@ -232,9 +232,11 @@ el plano de ejes por el origen que la cámara ve más de frente (`viewAlignedAxi
 
 Con un anclaje activo (`getAnchor`: segundo punto de Línea, Medir, Mover, eje de Revolución…),
 `runInference` toma también como líneas clave las direcciones de las aristas y guías que terminan
-o pasan por el anclaje. Al acercar el cursor a su prolongación, el punto se engancha a la recta y
-se muestra una línea discontinua (roja para aristas, gris para guías) con la etiqueta
-`Continuación de arista` / `Continuación de guía`; los ejes X/Y/Z conservan su inferencia y color.
+o pasan por el anclaje. Cada dirección ofrece su prolongación (discontinua roja para aristas o
+gris para guías, con `Continuación de arista` / `Continuación de guía`) y su perpendicular en el
+plano de la cara o de dibujo (discontinua magenta, `Perpendicular a arista` / `Perpendicular a
+guía`). Al acercar el cursor, el punto se engancha a la recta; si no hay cara bajo el cursor se
+usa la cara más visible del anclaje. Los ejes X/Y/Z conservan su inferencia y color.
 
 Rotar y el Transportador comparten `resolveRotationAxis` (`ToolContext.ts`): la normal de la
 cara solo en su interior (`on_face`); en vértices, aristas, ejes o vacío manda el plano que se ve

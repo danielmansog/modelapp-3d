@@ -41,7 +41,7 @@ const ANCHOR_LINE_TOL = 1e-4;
  */
 interface AnchorDirection {
   dir: Vec3;
-  type: 'edge_extension' | 'guide_extension' | 'axis_x' | 'axis_y' | 'axis_z';
+  type: 'edge_extension' | 'guide_extension' | 'perpendicular' | 'axis_x' | 'axis_y' | 'axis_z';
   label: string;
   color: string;
   entityId?: string;
@@ -114,9 +114,65 @@ function collectAnchorDirections(model: BRepModel, anchor: Vec3): AnchorDirectio
 }
 
 /**
+ * Perpendiculares a las líneas del anclaje dentro de un plano (la cara bajo el cursor,
+ * el plano de dibujo o la cara más visible del anclaje). En 3D una perpendicular no es
+ * única: fijar el plano es lo que la hace predecible y útil al dibujar.
+ */
+function perpendicularDirections(
+  directions: AnchorDirection[],
+  planeNormal: Vec3
+): AnchorDirection[] {
+  const normal = normalize3(planeNormal);
+  const out: AnchorDirection[] = [];
+  for (const source of directions) {
+    if (source.type !== 'edge_extension' && source.type !== 'guide_extension') continue;
+    const perp = cross3(normal, source.dir);
+    if (len3(perp) < 1e-4) continue;
+    out.push({
+      dir: normalize3(perp),
+      type: 'perpendicular',
+      label: source.type === 'guide_extension' ? 'Perpendicular a guía' : 'Perpendicular a arista',
+      color: '#D946EF',
+      entityId: source.entityId,
+      edgeId: source.edgeId,
+    });
+  }
+  return out;
+}
+
+/**
+ * Cara más de frente entre las que tocan las aristas del anclaje. Sirve de plano para
+ * las perpendiculares cuando el cursor ya no está sobre ninguna cara (por ejemplo, al
+ * prolongar una línea más allá del borde de la cara en la que se empezó).
+ */
+function referenceFaceNormalAtAnchor(
+  model: BRepModel,
+  directions: AnchorDirection[],
+  viewDir: Vec3
+): Vec3 | null {
+  let best: Face | null = null;
+  let bestDot = Infinity;
+  const seen = new Set<string>();
+  for (const direction of directions) {
+    if (!direction.edgeId) continue;
+    for (const face of model.getFacesForEdge(direction.edgeId)) {
+      if (seen.has(face.id)) continue;
+      seen.add(face.id);
+      const d = dot3(face.normal, viewDir);
+      if (d < bestDot) {
+        bestDot = d;
+        best = face;
+      }
+    }
+  }
+  return best ? normalize3(best.normal) : null;
+}
+
+/**
  * Engancha un punto (sobre una cara o el plano de dibujo) a la línea clave del anclaje
  * que pase más cerca en pantalla. Los ejes conservan su nombre y prioridad; las
- * prolongaciones de aristas y guías usan el mismo radio de enganche que los puntos medios.
+ * prolongaciones y perpendiculares de aristas y guías usan el mismo radio de enganche
+ * que los puntos medios.
  */
 function checkAnchorSnapFromPoint(
   pt: Vec3,
@@ -485,12 +541,14 @@ export function runInference(
   // 6. Check On Face (ray-plane intersection + 2D point-in-face)
   const faceHit = getFaceUnderRay();
   if (faceHit) {
-    // Check axis / line extension inference relative to anchor even when hovering on a face
+    // Check axis, extension and perpendicular inference relative to anchor on the face plane
     if (options.anchor) {
+      const anchorDirs = getAnchorDirections();
+      const candidates = [...anchorDirs, ...perpendicularDirections(anchorDirs, faceHit.normal)];
       const anchorInf = checkAnchorSnapFromPoint(
         faceHit.point,
         options.anchor,
-        getAnchorDirections(),
+        candidates,
         camera,
         viewportW,
         viewportH
@@ -534,27 +592,37 @@ export function runInference(
       };
     }
 
-    // Continuación de aristas y guías que llegan al anclaje (en espacio libre).
-    let bestContinuation: { pt: Vec3; candidate: AnchorDirection; px: number } | null = null;
-    for (const candidate of getAnchorDirections()) {
+    // Continuación y perpendiculares de aristas y guías que llegan al anclaje
+    // (en espacio libre se usa la cara más visible del anclaje como plano).
+    const anchorDirs = getAnchorDirections();
+    const anchorPlane: Vec3 =
+      referenceFaceNormalAtAnchor(model, anchorDirs, ray.dir) ??
+      options.constraintPlane?.normal ??
+      { x: 0, y: 0, z: 1 };
+    const anchorCandidates = [
+      ...anchorDirs,
+      ...perpendicularDirections(anchorDirs, anchorPlane),
+    ];
+    let bestAnchorLine: { pt: Vec3; candidate: AnchorDirection; px: number } | null = null;
+    for (const candidate of anchorCandidates) {
       const pt = projectRayOntoLine(ray.origin, ray.dir, options.anchor, candidate.dir);
       const px = screenDist(pt);
-      if (px <= SNAP_RADIUS_PX && (!bestContinuation || px < bestContinuation.px)) {
-        bestContinuation = { pt, candidate, px };
+      if (px <= SNAP_RADIUS_PX && (!bestAnchorLine || px < bestAnchorLine.px)) {
+        bestAnchorLine = { pt, candidate, px };
       }
     }
-    if (bestContinuation) {
+    if (bestAnchorLine) {
       const result: InferenceResult = {
-        point: bestContinuation.pt,
-        type: bestContinuation.candidate.type,
-        label: bestContinuation.candidate.label,
-        color: bestContinuation.candidate.color,
+        point: bestAnchorLine.pt,
+        type: bestAnchorLine.candidate.type,
+        label: bestAnchorLine.candidate.label,
+        color: bestAnchorLine.candidate.color,
         axisOrigin: options.anchor,
-        axisDir: bestContinuation.candidate.dir,
+        axisDir: bestAnchorLine.candidate.dir,
         normal: getFaceUnderRay()?.normal,
       };
-      if (bestContinuation.candidate.entityId) result.entityId = bestContinuation.candidate.entityId;
-      if (bestContinuation.candidate.edgeId) result.edgeId = bestContinuation.candidate.edgeId;
+      if (bestAnchorLine.candidate.entityId) result.entityId = bestAnchorLine.candidate.entityId;
+      if (bestAnchorLine.candidate.edgeId) result.edgeId = bestAnchorLine.candidate.edgeId;
       return result;
     }
 
@@ -619,10 +687,12 @@ export function runInference(
   const hit = rayPlaneIntersect(ray.origin, ray.dir, targetPlane);
   if (hit && hit.t < 2000) {
     if (options.anchor) {
+      const anchorDirs = getAnchorDirections();
+      const candidates = [...anchorDirs, ...perpendicularDirections(anchorDirs, targetPlane.normal)];
       const anchorInf = checkAnchorSnapFromPoint(
         hit.point,
         options.anchor,
-        getAnchorDirections(),
+        candidates,
         camera,
         viewportW,
         viewportH

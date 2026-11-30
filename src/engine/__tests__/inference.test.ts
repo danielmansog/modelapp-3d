@@ -133,4 +133,54 @@ describe('Inferencias sobre una cara vertical (plano verde-azul)', () => {
     expect(inf.point.z).toBeCloseTo(-1, 6);
     expect(inf.axisOrigin).toEqual({ x: 0, y: 0, z: 0 });
   });
+
+  it('ofrece la perpendicular a una arista en el plano de la cara', () => {
+    const model = verticalFaceModel();
+    const center = model.getOrCreateVertex({ x: 0, y: 0, z: 0 });
+    const corner = model.getOrCreateVertex({ x: 0, y: 2, z: 2 });
+    model.ensureEdgeBetween(center.id, corner.id);
+
+    // La arista va en (0,1,1); su perpendicular en el plano x=0 es (0,-1,1).
+    const inf = inferFromAnchorAt(model, 30, 30, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('perpendicular');
+    expect(inf.label).toBe('Perpendicular a arista');
+    expect(inf.point.y).toBeCloseTo(-1, 6);
+    expect(inf.point.z).toBeCloseTo(1, 6);
+    expect(inf.axisOrigin).toEqual({ x: 0, y: 0, z: 0 });
+    expect(inf.axisDir!.y).toBeCloseTo(-Math.SQRT1_2, 6);
+    expect(inf.axisDir!.z).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+
+  it('ofrece la perpendicular a una guía en el plano de la cara', () => {
+    const model = verticalFaceModel();
+    model.addGuide(
+      { x: 0, y: 2, z: 2 },
+      { x: 0, y: -Math.SQRT1_2, z: -Math.SQRT1_2 },
+      { x: 0, y: 0, z: 0 }
+    );
+
+    const inf = inferFromAnchorAt(model, 30, 30, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('perpendicular');
+    expect(inf.label).toBe('Perpendicular a guía');
+    expect(inf.point.y).toBeCloseTo(-1, 6);
+    expect(inf.point.z).toBeCloseTo(1, 6);
+    expect(Math.abs(inf.axisDir!.y)).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(Math.abs(inf.axisDir!.z)).toBeCloseTo(Math.SQRT1_2, 6);
+  });
+
+  it('ofrece la perpendicular en espacio libre usando la cara de la arista del anclaje', () => {
+    const model = verticalFaceModel();
+    // Diagonal de la cara: divide el cuadrado en dos triángulos y pasa por el anclaje.
+    model.addEdge({ x: 0, y: -2, z: -2 }, { x: 0, y: 2, z: 2 });
+
+    // (0,-2.5,2.5) cae fuera de la cara, sobre la otra diagonal (perpendicular).
+    const inf = inferFromAnchorAt(model, 0, 0, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('perpendicular');
+    expect(inf.label).toBe('Perpendicular a arista');
+    expect(inf.point.y).toBeCloseTo(-2.5, 6);
+    expect(inf.point.z).toBeCloseTo(2.5, 6);
+    expect(inf.axisDir!.y).toBeCloseTo(-Math.SQRT1_2, 6);
+    expect(inf.axisDir!.z).toBeCloseTo(Math.SQRT1_2, 6);
+  });
 });
