@@ -597,7 +597,7 @@ export class RotateTool implements ModelingTool {
       radius: 1.4,
       startDir: this.startDir || undefined,
       currentDir,
-      color: worldAxisColor(normal) || undefined,
+      color: worldAxisColor(normal) || '#000000',
     };
     ctx.setOverlay(ov);
   }
