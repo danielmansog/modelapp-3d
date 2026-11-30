@@ -137,6 +137,9 @@ Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`
 Plano de dibujo de rectángulo, círculo/polígono y arco: la cara bajo el cursor si la hay; si no,
 el plano de ejes por el origen que la cámara ve más de frente (`viewAlignedAxisNormal` en
 `math.ts`, vía `getConstraintPlane`). Tras el primer clic el plano queda fijo por ese punto.
+Rotar elige el eje de giro igual, pero las flechas (`ctx.axisLock`: ← verde, → rojo, ↑ azul,
+↓ libre) lo fijan; al cambiar el bloqueo, `ToolManager` repite el último `pointermove` para
+refrescar la previsualización.
 
 Archivos: `SelectTool.ts`, `DrawTools.ts` (línea, rectángulo, círculo/polígono, arco),
 `ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),

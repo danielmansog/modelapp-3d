@@ -49,6 +49,7 @@ export class ToolManager {
   private ctx: ToolContext;
 
   private middleDragging = false;
+  private lastPointerMove: PointerEvent | null = null;
   private middleLastX = 0;
   private middleLastY = 0;
   /** Arrastre con botón derecho: desplaza la vista; si apenas se mueve, se abre el menú contextual. */
@@ -168,6 +169,12 @@ export class ToolManager {
       this.ctx.callbacks.onStatusChange(`Bloqueado en ${names[this.ctx.axisLock]}`);
     } else {
       this.ctx.callbacks.onStatusChange(this.activeTool.defaultStatus);
+    }
+    // Repetir el último movimiento para que la previsualización refleje el bloqueo sin mover el ratón.
+    const e = this.lastPointerMove;
+    if (e) {
+      const { ndcX, ndcY } = this.getNDC(e);
+      this.activeTool.onPointerMove(this.ctx, e, this.computeInference(ndcX, ndcY), ndcX, ndcY);
     }
   }
 
@@ -293,6 +300,7 @@ export class ToolManager {
         return;
       }
 
+      this.lastPointerMove = e;
       const { ndcX, ndcY, sx, sy } = this.getNDC(e);
       const inf = this.computeInference(ndcX, ndcY);
 

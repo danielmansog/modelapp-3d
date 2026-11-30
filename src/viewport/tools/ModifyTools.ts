@@ -1,4 +1,4 @@
-import { InferenceResult, SelectionState, Vec3 } from '../../engine/types';
+import { InferenceResult, Plane, SelectionState, Vec3 } from '../../engine/types';
 import {
   add3,
   cross3,
@@ -12,6 +12,7 @@ import {
   rayPlaneIntersect,
   scale3,
   sub3,
+  viewAlignedAxisNormal,
 } from '../../engine/math';
 import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
@@ -425,8 +426,28 @@ export class MoveTool implements ModelingTool {
 export class RotateTool implements ModelingTool {
   id = 'rotate' as const;
   name = 'Rotar';
-  defaultStatus = '1. Selecciona geometría (o usa selección actual), 2. Clic centro, 3. Brazo inicial, 4. Ángulo.';
+  defaultStatus =
+    'Clic en el centro de giro. Flechas fijan el eje de giro (← Verde, → Rojo, ↑ Azul, ↓ libre). Luego brazo y ángulo.';
   vcbLabel = 'Ángulo';
+
+  /**
+   * Eje de giro: el bloqueado con las flechas; si no, la normal de la cara bajo el cursor;
+   * y sin cara, la del plano de ejes que se ve más de frente.
+   */
+  private resolveAxis(ctx: ToolContext, inf: InferenceResult): Vec3 {
+    const lock = ctx.axisLock;
+    if (lock === 'x') return { x: 1, y: 0, z: 0 };
+    if (lock === 'y') return { x: 0, y: 1, z: 0 };
+    if (lock === 'z') return { x: 0, y: 0, z: 1 };
+    if (inf.normal) return normalize3(inf.normal);
+    return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
+  }
+
+  /** Tras fijar el centro, el cursor se proyecta sobre el plano de giro. */
+  getConstraintPlane(): Plane | null {
+    if (!this.center) return null;
+    return { normal: this.axis, d: -dot3(this.axis, this.center) };
+  }
 
   private center: Vec3 | null = null;
   private axis: Vec3 = { x: 0, y: 0, z: 1 };
@@ -457,7 +478,7 @@ export class RotateTool implements ModelingTool {
 
     if (!this.center) {
       this.center = { ...inf.point };
-      this.axis = inf.normal ? normalize3(inf.normal) : { x: 0, y: 0, z: 1 };
+      this.axis = this.resolveAxis(ctx, inf);
       this.copyMode = e.ctrlKey;
       ctx.callbacks.onStatusChange('Haz clic para definir el brazo de referencia de rotación.');
       return;
@@ -478,7 +499,9 @@ export class RotateTool implements ModelingTool {
   onPointerMove(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
     const ov = createEmptyOverlay();
     ov.inference = inf;
-    const normal = this.center ? this.axis : inf.normal || { x: 0, y: 0, z: 1 };
+    // Hasta elegir el brazo de referencia, el eje puede cambiarse con las flechas.
+    if (this.center && !this.startDir && ctx.axisLock) this.axis = this.resolveAxis(ctx, inf);
+    const normal = this.center ? this.axis : this.resolveAxis(ctx, inf);
     const origin = this.center || inf.point;
 
     let currentDir: Vec3 | undefined;
