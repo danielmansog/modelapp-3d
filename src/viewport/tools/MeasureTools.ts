@@ -248,6 +248,12 @@ export class ProtractorTool implements ModelingTool {
   private normal: Vec3 = { x: 0, y: 0, z: 1 };
   private startDir: Vec3 | null = null;
 
+  /** Tras fijar el vértice, el cursor se proyecta sobre el plano del transportador. */
+  getConstraintPlane(): Plane | null {
+    if (!this.center) return null;
+    return { normal: this.normal, d: -dot3(this.normal, this.center) };
+  }
+
   onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
     if (e.button !== 0) return;
     if (!this.center) {
@@ -288,6 +294,14 @@ export class ProtractorTool implements ModelingTool {
         const ortho = normalize3(cross3(this.normal, this.startDir));
         const deg = (Math.atan2(dot3(curDir, ortho), dot3(curDir, this.startDir)) * 180) / Math.PI;
         ctx.callbacks.onVCBChange('Ángulo', `${deg.toFixed(1)}°`);
+      }
+    }
+    // Línea discontinua del centro al cursor (sobre el plano del transportador), como la de Medir.
+    if (this.center) {
+      const d = sub3(inf.point, this.center);
+      const onPlane = add3(this.center, sub3(d, scale3(this.normal, dot3(d, this.normal))));
+      if (dist3(onPlane, this.center) > 1e-4) {
+        ov.previewEdges.push({ a: this.center, b: onPlane, color: '#404040', dashed: true });
       }
     }
     ov.protractorRing = { origin, normal, radius: 1.2, startDir: this.startDir || undefined, currentDir: curDir };

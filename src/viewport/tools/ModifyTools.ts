@@ -519,6 +519,15 @@ export class RotateTool implements ModelingTool {
       }
     }
 
+    // Línea discontinua del centro al cursor (sobre el plano de giro), como la de Medir.
+    if (this.center) {
+      const d = sub3(inf.point, this.center);
+      const onPlane = add3(this.center, sub3(d, scale3(this.axis, dot3(d, this.axis))));
+      if (dist3(onPlane, this.center) > 1e-4) {
+        ov.previewEdges.push({ a: this.center, b: onPlane, color: '#404040', dashed: true });
+      }
+    }
+
     ov.protractorRing = {
       origin,
       normal,
