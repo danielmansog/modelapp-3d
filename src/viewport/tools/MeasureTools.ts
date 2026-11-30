@@ -17,6 +17,7 @@ import {
   ToolContext,
   createEmptyOverlay,
   pickOrbitFocusPoint,
+  resolveRotationAxis,
 } from './ToolContext';
 
 export class TapeTool implements ModelingTool {
@@ -241,7 +242,8 @@ export class TapeTool implements ModelingTool {
 export class ProtractorTool implements ModelingTool {
   id = 'protractor' as const;
   name = 'Transportador';
-  defaultStatus = 'Haz clic en el vértice, brazo base y ángulo para medir o crear guía angular.';
+  defaultStatus =
+    'Clic en el vértice, brazo base y ángulo para medir o crear guía angular. Flechas fijan el eje (← Verde, → Rojo, ↑ Azul, ↓ libre).';
   vcbLabel = 'Ángulo';
 
   private center: Vec3 | null = null;
@@ -258,7 +260,7 @@ export class ProtractorTool implements ModelingTool {
     if (e.button !== 0) return;
     if (!this.center) {
       this.center = { ...inf.point };
-      this.normal = inf.normal ? normalize3(inf.normal) : { x: 0, y: 0, z: 1 };
+      this.normal = resolveRotationAxis(ctx, inf);
       return;
     }
     if (!this.startDir) {
@@ -284,7 +286,9 @@ export class ProtractorTool implements ModelingTool {
     const ov = createEmptyOverlay();
     ov.inference = inf;
     const origin = this.center || inf.point;
-    const normal = this.center ? this.normal : inf.normal || { x: 0, y: 0, z: 1 };
+    // Hasta elegir el brazo base, el eje puede cambiarse con las flechas.
+    if (this.center && !this.startDir && ctx.axisLock) this.normal = resolveRotationAxis(ctx, inf);
+    const normal = this.center ? this.normal : resolveRotationAxis(ctx, inf);
     let curDir: Vec3 | undefined;
     if (this.center && this.startDir) {
       const d = sub3(inf.point, this.center);

@@ -137,8 +137,9 @@ Helpers de picking: `pickEdgeNearScreen`, `pickFaceAtNDC`, `pickGuideNearScreen`
 Plano de dibujo de rectángulo, círculo/polígono y arco: la cara bajo el cursor si la hay; si no,
 el plano de ejes por el origen que la cámara ve más de frente (`viewAlignedAxisNormal` en
 `math.ts`, vía `getConstraintPlane`). Tras el primer clic el plano queda fijo por ese punto.
-Rotar usa la normal de la cara solo en su interior (`on_face`); en vértices, aristas, ejes o
-vacío manda el plano que se ve de frente. Las flechas (`ctx.axisLock`: ← verde, → rojo, ↑ azul,
+Rotar y el Transportador comparten `resolveRotationAxis` (`ToolContext.ts`): la normal de la
+cara solo en su interior (`on_face`); en vértices, aristas, ejes o vacío manda el plano que se ve
+de frente. Las flechas (`ctx.axisLock`: ← verde, → rojo, ↑ azul,
 ↓ libre) lo fijan; al cambiar el bloqueo, `ToolManager` repite el último `pointermove` para
 refrescar la previsualización.
 

@@ -12,7 +12,6 @@ import {
   rayPlaneIntersect,
   scale3,
   sub3,
-  viewAlignedAxisNormal,
 } from '../../engine/math';
 import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
@@ -28,6 +27,7 @@ import {
   pickEdgeNearScreen,
   pickFaceAtNDC,
   pickGuideNearScreen,
+  resolveRotationAxis,
 } from './ToolContext';
 
 export class EraserTool implements ModelingTool {
@@ -430,20 +430,6 @@ export class RotateTool implements ModelingTool {
     'Clic en el centro de giro. Flechas fijan el eje de giro (← Verde, → Rojo, ↑ Azul, ↓ libre). Luego brazo y ángulo.';
   vcbLabel = 'Ángulo';
 
-  /**
-   * Eje de giro: el bloqueado con las flechas; si el cursor está en el interior de una cara,
-   * su normal; en cualquier otro caso (vértice, arista, eje, vacío), la del plano de ejes
-   * que se ve más de frente.
-   */
-  private resolveAxis(ctx: ToolContext, inf: InferenceResult): Vec3 {
-    const lock = ctx.axisLock;
-    if (lock === 'x') return { x: 1, y: 0, z: 0 };
-    if (lock === 'y') return { x: 0, y: 1, z: 0 };
-    if (lock === 'z') return { x: 0, y: 0, z: 1 };
-    if (inf.type === 'on_face' && inf.normal) return normalize3(inf.normal);
-    return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
-  }
-
   /** Tras fijar el centro, el cursor se proyecta sobre el plano de giro. */
   getConstraintPlane(): Plane | null {
     if (!this.center) return null;
@@ -479,7 +465,7 @@ export class RotateTool implements ModelingTool {
 
     if (!this.center) {
       this.center = { ...inf.point };
-      this.axis = this.resolveAxis(ctx, inf);
+      this.axis = resolveRotationAxis(ctx, inf);
       this.copyMode = e.ctrlKey;
       ctx.callbacks.onStatusChange('Haz clic para definir el brazo de referencia de rotación.');
       return;
@@ -501,8 +487,8 @@ export class RotateTool implements ModelingTool {
     const ov = createEmptyOverlay();
     ov.inference = inf;
     // Hasta elegir el brazo de referencia, el eje puede cambiarse con las flechas.
-    if (this.center && !this.startDir && ctx.axisLock) this.axis = this.resolveAxis(ctx, inf);
-    const normal = this.center ? this.axis : this.resolveAxis(ctx, inf);
+    if (this.center && !this.startDir && ctx.axisLock) this.axis = resolveRotationAxis(ctx, inf);
+    const normal = this.center ? this.axis : resolveRotationAxis(ctx, inf);
     const origin = this.center || inf.point;
 
     let currentDir: Vec3 | undefined;

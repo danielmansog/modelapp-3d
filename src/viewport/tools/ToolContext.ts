@@ -10,12 +10,26 @@ import {
   ViewStyleState,
 } from '../../engine/types';
 import { ViewportManager, OverlayState } from '../ViewportManager';
-import { add3, closestRayToSegment, scale3 } from '../../engine/math';
+import { add3, closestRayToSegment, normalize3, scale3, viewAlignedAxisNormal } from '../../engine/math';
 import { clearSelection } from '../../engine/groups';
 import { pickFaceAlongRay } from '../../engine/inference';
 import { ScreenPoint, VertexScreenCache } from '../../engine/screenCache';
 
 export { clearSelection };
+
+/**
+ * Eje de giro de Rotar y del Transportador: el bloqueado con las flechas (← verde, → rojo,
+ * ↑ azul); si el cursor está en el interior de una cara, su normal; en cualquier otro caso
+ * (vértice, arista, eje, vacío), la del plano de ejes que se ve más de frente.
+ */
+export function resolveRotationAxis(ctx: ToolContext, inf: InferenceResult): Vec3 {
+  const lock = ctx.axisLock;
+  if (lock === 'x') return { x: 1, y: 0, z: 0 };
+  if (lock === 'y') return { x: 0, y: 1, z: 0 };
+  if (lock === 'z') return { x: 0, y: 0, z: 1 };
+  if (inf.type === 'on_face' && inf.normal) return normalize3(inf.normal);
+  return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
+}
 
 export interface MarqueeRect {
   x1: number;
