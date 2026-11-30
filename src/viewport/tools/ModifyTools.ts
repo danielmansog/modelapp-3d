@@ -13,7 +13,12 @@ import {
   scale3,
   sub3,
 } from '../../engine/math';
-import { computePushPullPreview, executePushPull } from '../../engine/pushPull';
+import {
+  analyzePushPullFace,
+  computePushPullPreview,
+  executePushPull,
+  PushPullAnalysis,
+} from '../../engine/pushPull';
 import { computeOffsetLoop3D, executeOffset } from '../../engine/offset';
 import {
   collectAffectedVertices,
@@ -113,6 +118,8 @@ export class PushPullTool implements ModelingTool {
   private lastCommittedDist = 0;
   private copyMode = false;
   private hoveredFaceId: string | null = null;
+  /** Análisis de la cara activa (paredes, deslizamiento), calculado una vez al elegirla. */
+  private analysis: PushPullAnalysis | null = null;
 
   onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult, ndcX: number, ndcY: number): void {
     if (e.button !== 0) return;
@@ -120,6 +127,7 @@ export class PushPullTool implements ModelingTool {
       const hit = pickFaceAtNDC(ctx, ndcX, ndcY);
       if (!hit) return;
       this.activeFaceId = hit.faceId;
+      this.analysis = analyzePushPullFace(ctx.model, hit.faceId);
       this.startOrigin = { ...hit.point };
       this.normal = normalize3(hit.normal);
       this.currentDist = 0;
@@ -154,7 +162,13 @@ export class PushPullTool implements ModelingTool {
 
     ctx.callbacks.onVCBChange('Distancia', formatLength(this.currentDist, ctx.getUnits()));
 
-    const preview = computePushPullPreview(ctx.model, this.activeFaceId, this.currentDist, this.copyMode);
+    const preview = computePushPullPreview(
+      ctx.model,
+      this.activeFaceId,
+      this.currentDist,
+      this.copyMode,
+      this.analysis
+    );
     const ov = createEmptyOverlay();
     ov.inference = inf;
     if (preview) {
@@ -179,6 +193,7 @@ export class PushPullTool implements ModelingTool {
     if (!hit) return;
     this.activeFaceId = null;
     this.startOrigin = null;
+    this.analysis = null;
     executePushPull(ctx.model, hit.faceId, this.lastCommittedDist, false);
     ctx.callbacks.onModelMutated(true);
     ctx.refreshModelView();
@@ -195,6 +210,7 @@ export class PushPullTool implements ModelingTool {
     }
     this.activeFaceId = null;
     this.startOrigin = null;
+    this.analysis = null;
     this.copyMode = false;
     ctx.clearOverlay();
     ctx.callbacks.onStatusChange(this.defaultStatus);
@@ -214,6 +230,7 @@ export class PushPullTool implements ModelingTool {
   cancel(ctx: ToolContext): void {
     this.activeFaceId = null;
     this.startOrigin = null;
+    this.analysis = null;
     this.hoveredFaceId = null;
     ctx.clearOverlay();
     ctx.refreshModelView(null);
@@ -311,6 +328,40 @@ export class OffsetTool implements ModelingTool {
   }
 }
 
+/**
+ * Segmentos (posiciones originales) de las aristas seleccionadas y de los contornos de las caras
+ * seleccionadas, para previsualizar Mover y Rotar. Se calcula una vez por operación: un mapa local
+ * vértice-vértice → arista evita recorrer todo el modelo por cada cara (O(caras × aristas)).
+ */
+function collectPreviewSegments(ctx: ToolContext, selection: SelectionState): [Vec3, Vec3][] {
+  const model = ctx.model;
+  const edgeIds = new Set<string>(selection.edges);
+  if (selection.faces.size > 0) {
+    const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    const edgeByKey = new Map<string, string>();
+    for (const e of model.edges.values()) edgeByKey.set(key(e.v1, e.v2), e.id);
+    for (const fId of selection.faces) {
+      const f = model.faces.get(fId);
+      if (!f) continue;
+      for (const loop of [f.outerLoop, ...f.holes]) {
+        for (let i = 0; i < loop.length; i++) {
+          const eid = edgeByKey.get(key(loop[i], loop[(i + 1) % loop.length]));
+          if (eid) edgeIds.add(eid);
+        }
+      }
+    }
+  }
+  const segments: [Vec3, Vec3][] = [];
+  for (const eid of edgeIds) {
+    const edge = model.edges.get(eid);
+    if (!edge) continue;
+    const p1 = model.vertices.get(edge.v1)?.p;
+    const p2 = model.vertices.get(edge.v2)?.p;
+    if (p1 && p2) segments.push([{ ...p1 }, { ...p2 }]);
+  }
+  return segments;
+}
+
 export class MoveTool implements ModelingTool {
   id = 'move' as const;
   name = 'Mover';
@@ -321,6 +372,8 @@ export class MoveTool implements ModelingTool {
   private lastPt: Vec3 | null = null;
   private tempSel: SelectionState | null = null;
   private copyMode = false;
+  /** Aristas a previsualizar, calculadas al fijar el punto base. */
+  private previewSegments: [Vec3, Vec3][] = [];
 
   getAnchor(): Vec3 | null {
     return this.basePt;
@@ -348,6 +401,7 @@ export class MoveTool implements ModelingTool {
       const target = this.resolveTargetSelection(ctx, e, ndcX, ndcY);
       if (!target) return;
       this.tempSel = target;
+      this.previewSegments = collectPreviewSegments(ctx, target);
       this.basePt = { ...inf.point };
       this.lastPt = { ...inf.point };
       this.copyMode = e.ctrlKey;
@@ -386,21 +440,8 @@ export class MoveTool implements ModelingTool {
       });
 
       // Preview moved edges
-      const previewEdgeIds = new Set<string>(this.tempSel.edges);
-      for (const fId of this.tempSel.faces) {
-        const f = ctx.model.faces.get(fId);
-        if (f) {
-          for (const eid of ctx.model.getFaceBoundingEdgeIds(f)) previewEdgeIds.add(eid);
-        }
-      }
-      for (const eid of previewEdgeIds) {
-        const edge = ctx.model.edges.get(eid);
-        if (!edge) continue;
-        const p1 = ctx.model.vertices.get(edge.v1)?.p;
-        const p2 = ctx.model.vertices.get(edge.v2)?.p;
-        if (p1 && p2) {
-          ov.previewEdges.push({ a: add3(p1, delta), b: add3(p2, delta), color: '#1A73E8' });
-        }
+      for (const [p1, p2] of this.previewSegments) {
+        ov.previewEdges.push({ a: add3(p1, delta), b: add3(p2, delta), color: '#1A73E8' });
       }
     }
     ctx.setOverlay(ov);
@@ -418,6 +459,7 @@ export class MoveTool implements ModelingTool {
     this.basePt = null;
     this.lastPt = null;
     this.tempSel = null;
+    this.previewSegments = [];
     this.copyMode = false;
     ctx.clearOverlay();
     ctx.callbacks.onStatusChange(this.defaultStatus);
@@ -437,6 +479,7 @@ export class MoveTool implements ModelingTool {
     this.basePt = null;
     this.lastPt = null;
     this.tempSel = null;
+    this.previewSegments = [];
     ctx.clearOverlay();
   }
 }
@@ -459,6 +502,8 @@ export class RotateTool implements ModelingTool {
   private startDir: Vec3 | null = null;
   private currentAngleDeg = 0;
   private copyMode = false;
+  /** Aristas a previsualizar, calculadas al fijar el brazo de referencia. */
+  private previewSegments: [Vec3, Vec3][] = [];
 
   onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
     if (e.button !== 0) return;
@@ -494,6 +539,7 @@ export class RotateTool implements ModelingTool {
       const proj = sub3(d, scale3(this.axis, dot3(d, this.axis)));
       if (len3(proj) < 1e-4) return;
       this.startDir = normalize3(proj);
+      this.previewSegments = collectPreviewSegments(ctx, ctx.selection);
       ctx.callbacks.onStatusChange('Mueve el cursor y haz clic para rotar, o escribe grados + Enter.');
       return;
     }
@@ -526,25 +572,12 @@ export class RotateTool implements ModelingTool {
     // Previsualización de la pieza en su posición final, como en Mover.
     if (this.center && this.startDir && Math.abs(this.currentAngleDeg) > 1e-5) {
       const rad = (this.currentAngleDeg * Math.PI) / 180;
-      const previewEdgeIds = new Set<string>(ctx.selection.edges);
-      for (const fId of ctx.selection.faces) {
-        const f = ctx.model.faces.get(fId);
-        if (f) {
-          for (const eid of ctx.model.getFaceBoundingEdgeIds(f)) previewEdgeIds.add(eid);
-        }
-      }
-      for (const eid of previewEdgeIds) {
-        const edge = ctx.model.edges.get(eid);
-        if (!edge) continue;
-        const p1 = ctx.model.vertices.get(edge.v1)?.p;
-        const p2 = ctx.model.vertices.get(edge.v2)?.p;
-        if (p1 && p2) {
-          ov.previewEdges.push({
-            a: rotatePointAroundAxis(p1, this.center, this.axis, rad),
-            b: rotatePointAroundAxis(p2, this.center, this.axis, rad),
-            color: '#1A73E8',
-          });
-        }
+      for (const [p1, p2] of this.previewSegments) {
+        ov.previewEdges.push({
+          a: rotatePointAroundAxis(p1, this.center, this.axis, rad),
+          b: rotatePointAroundAxis(p2, this.center, this.axis, rad),
+          color: '#1A73E8',
+        });
       }
     }
 
@@ -580,6 +613,7 @@ export class RotateTool implements ModelingTool {
     this.center = null;
     this.startDir = null;
     this.currentAngleDeg = 0;
+    this.previewSegments = [];
     ctx.clearOverlay();
     ctx.callbacks.onStatusChange(this.defaultStatus);
   }
@@ -596,6 +630,7 @@ export class RotateTool implements ModelingTool {
   cancel(ctx: ToolContext): void {
     this.center = null;
     this.startDir = null;
+    this.previewSegments = [];
     ctx.clearOverlay();
   }
 }

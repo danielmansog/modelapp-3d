@@ -37,53 +37,83 @@ function getFaceLoops3D(model: BRepModel, face: Face): { outer: Vec3[]; holes: V
   return { outer, holes };
 }
 
-export function computePushPullPreview(
-  model: BRepModel,
-  faceId: string,
-  distance: number,
-  createCopy = false
-): PushPullPreview | null {
+/**
+ * Parte de la previsualización de Empujar/Tirar que no depende de la distancia: qué bordes llevan
+ * pared y si la cara se desliza o se empuja en parte. Recorre el modelo (vecinos de cada borde),
+ * así que la herramienta la calcula una vez al elegir la cara y la reutiliza al arrastrar.
+ */
+export interface PushPullAnalysis {
+  faceId: string;
+  /** Deslizamiento puro posible (sin paredes nuevas) si no se copia. */
+  canPureSlide: boolean;
+  /** Empuje parcial posible: sólo llevan pared los bordes marcados en `wallEdges`. */
+  canMixed: boolean;
+  /** Por bucle (exterior y huecos), qué bordes llevan pared en el empuje parcial. */
+  wallEdges: boolean[][];
+}
+
+export function analyzePushPullFace(model: BRepModel, faceId: string): PushPullAnalysis | null {
   const face = model.faces.get(faceId);
   if (!face) return null;
-  const loops = getFaceLoops3D(model, face);
-  if (!loops) return null;
-
-  const delta = scale3(face.normal, distance);
-  const capOuter = loops.outer.map((p) => add3(p, delta));
-  const capHoles = loops.holes.map((h) => h.map((p) => add3(p, delta)));
-
   const boundary = classifyBoundary(model, face);
   const isFreeStanding = boundary
     ? boundary.some((info) => info.neighbors.length === 0)
     : model.getFaceBoundingEdgeIds(face).some((eId) => model.getFacesForEdge(eId).length <= 1);
   const hasStay = Boolean(boundary?.some((info) => info.stay));
   const hasMove = Boolean(boundary?.some((info) => !info.stay && info.neighbors.length > 0));
-  const pureSlide =
-    !createCopy && !isFreeStanding && Boolean(boundary) && !hasStay && canPureSlideFace(model, face);
+  const canPureSlide = !isFreeStanding && Boolean(boundary) && !hasStay && canPureSlideFace(model, face);
 
-  // Preview only the walls that will actually be created: none for a pure slide, only the
-  // coplanar-neighbour edges for a partial push (mixed), and all edges for a normal extrusion.
-  const sideQuads: [Vec3, Vec3, Vec3, Vec3][] = [];
-  const collectQuads = (ring: Vec3[], capRing: Vec3[], onlyStay: boolean, loopIndex: number) => {
-    for (let i = 0; i < ring.length; i++) {
-      if (onlyStay && !wallBoundary?.[loopEdgeIndex(wallBoundary, loopIndex, i)]?.stay) continue;
-      const next = (i + 1) % ring.length;
-      sideQuads.push([ring[i], ring[next], capRing[next], capRing[i]]);
-    }
-  };
   const wallBoundary = boundary ? promoteNonFollowingEdges(face, boundary) : null;
-  const mixed =
-    !createCopy &&
+  const canMixed =
     !isFreeStanding &&
-    !pureSlide &&
+    !canPureSlide &&
     hasStay &&
     hasMove &&
     Boolean(wallBoundary) &&
     sideShellFollowsPush(model, face, wallBoundary!);
+
+  const wallEdges = [face.outerLoop, ...face.holes].map((loop) => loop.map(() => false));
+  for (const info of wallBoundary ?? []) {
+    if (info.stay) wallEdges[info.loopIndex][info.index] = true;
+  }
+  return { faceId, canPureSlide, canMixed, wallEdges };
+}
+
+export function computePushPullPreview(
+  model: BRepModel,
+  faceId: string,
+  distance: number,
+  createCopy = false,
+  analysis?: PushPullAnalysis | null
+): PushPullPreview | null {
+  const face = model.faces.get(faceId);
+  if (!face) return null;
+  const loops = getFaceLoops3D(model, face);
+  if (!loops) return null;
+  const info = analysis && analysis.faceId === faceId ? analysis : analyzePushPullFace(model, faceId);
+  if (!info) return null;
+
+  const delta = scale3(face.normal, distance);
+  const capOuter = loops.outer.map((p) => add3(p, delta));
+  const capHoles = loops.holes.map((h) => h.map((p) => add3(p, delta)));
+
+  const pureSlide = !createCopy && info.canPureSlide;
+  const mixed = !createCopy && info.canMixed;
+
+  // Preview only the walls that will actually be created: none for a pure slide, only the
+  // wall edges for a partial push (mixed), and all edges for a normal extrusion.
+  const sideQuads: [Vec3, Vec3, Vec3, Vec3][] = [];
+  const collectQuads = (ring: Vec3[], capRing: Vec3[], loopIndex: number) => {
+    for (let i = 0; i < ring.length; i++) {
+      if (mixed && !info.wallEdges[loopIndex]?.[i]) continue;
+      const next = (i + 1) % ring.length;
+      sideQuads.push([ring[i], ring[next], capRing[next], capRing[i]]);
+    }
+  };
   if (!pureSlide) {
-    collectQuads(loops.outer, capOuter, mixed, 0);
+    collectQuads(loops.outer, capOuter, 0);
     for (let i = 0; i < loops.holes.length; i++) {
-      collectQuads(loops.holes[i], capHoles[i], mixed, i + 1);
+      collectQuads(loops.holes[i], capHoles[i], i + 1);
     }
   }
 
@@ -182,15 +212,6 @@ function classifyBoundary(model: BRepModel, face: Face): BoundaryEdgeInfo[] | nu
     }
   }
   return out;
-}
-
-function loopEdgeIndex(
-  boundary: BoundaryEdgeInfo[] | null,
-  loopIndex: number,
-  index: number
-): number {
-  if (!boundary) return -1;
-  return boundary.findIndex((info) => info.loopIndex === loopIndex && info.index === index);
 }
 
 /** Removes consecutive duplicated vertex ids left behind after re-pointing a loop. */
