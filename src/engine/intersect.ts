@@ -521,7 +521,7 @@ function splitFaceWithContextEdges(
   if (extracted.length === 0) return false;
 
   const pieces = extracted.filter((piece) => {
-    if (piece.area <= 1e-9) return false;
+    if (piece.area <= 1e-12) return false;
     const pieceOuter = piece.outerLoop.map((id) => vertices2D.get(id)!).filter(Boolean);
     const pieceHoles = piece.holes
       .map((hole) => hole.map((id) => vertices2D.get(id)!).filter(Boolean))
@@ -536,7 +536,7 @@ function splitFaceWithContextEdges(
 
   const originalArea = computePolygonArea3D(outerPts, holesPts);
   const piecesArea = pieces.reduce((sum, piece) => sum + piece.area, 0);
-  if (Math.abs(piecesArea - originalArea) > Math.max(1e-7, originalArea * 1e-4)) {
+  if (Math.abs(piecesArea - originalArea) > Math.max(1e-12, originalArea * 1e-3)) {
     return false;
   }
 

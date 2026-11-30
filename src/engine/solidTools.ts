@@ -66,6 +66,13 @@ interface ResultPiece {
 
 const QUANT = 10000;
 
+/**
+ * Volumen mínimo para considerar que una superficie cerrada encierra un sólido real.
+ * `EPS` es una longitud (1e-5 m), así que una pieza de impresión de 20 mm de lado tiene
+ * 8e-6 m³ y no debe rechazarse: el umbral es EPS³ (0,001 mm³).
+ */
+const MIN_SOLID_VOLUME = EPS * EPS * EPS;
+
 function quantize(value: number): number {
   return Math.round(value * QUANT);
 }
@@ -184,7 +191,7 @@ export function validateResultPolygons(polygons: ResultPolygon[]): {
     }
   }
   const volume = polygonsVolume(polygons);
-  if (volume <= EPS) {
+  if (volume <= MIN_SOLID_VOLUME) {
     return { closed: false, volume, error: 'El resultado no encierra volumen.' };
   }
   return { closed: true, volume };
@@ -351,7 +358,7 @@ function analyzeShell(model: BRepModel, groupId: string): ShellAnalysis {
  */
 export function isClosedSolid(model: BRepModel, groupId: string): boolean {
   const shell = analyzeShell(model, groupId);
-  return shell.closed && shell.volume > EPS;
+  return shell.closed && shell.volume > MIN_SOLID_VOLUME;
 }
 
 /**
@@ -392,7 +399,7 @@ function isOrientedClosedSolid(model: BRepModel, groupId: string): boolean {
     const [a, b] = key.split('>');
     if (!directed.has(`${b}>${a}`)) return false;
   }
-  return groupSolidVolume(model, groupId) > EPS;
+  return groupSolidVolume(model, groupId) > MIN_SOLID_VOLUME;
 }
 
 function bboxOfPoints(points: Vec3[]): BBox3 {
@@ -726,7 +733,7 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
 
   const intersectionPolys = intersectionPolygons();
   const intersectionCheck = validateResultPolygons(intersectionPolys);
-  if (!intersectionCheck.closed || Math.abs(intersectionCheck.volume) <= EPS) {
+  if (!intersectionCheck.closed || Math.abs(intersectionCheck.volume) <= MIN_SOLID_VOLUME) {
     return {
       ok: false,
       error: 'Los objetos no se solapan en volumen; no se ha cambiado nada.',

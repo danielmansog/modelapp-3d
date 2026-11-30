@@ -1042,7 +1042,7 @@ export class BRepModel {
     for (const f of Array.from(this.faces.values())) {
       f.outerLoop = cleanLoop(f.outerLoop);
       f.holes = f.holes.map(cleanLoop).filter((h) => h.length >= 3);
-      if (f.outerLoop.length < 3 || this.computeFaceArea(f.id) < 1e-7) {
+      if (f.outerLoop.length < 3 || this.computeFaceArea(f.id) < 1e-12) {
         this.faces.delete(f.id);
       } else {
         const pts = f.outerLoop.map((id) => this.vertices.get(id)?.p).filter(Boolean) as Vec3[];

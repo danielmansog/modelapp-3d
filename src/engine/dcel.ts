@@ -173,7 +173,7 @@ export function extractPlanarFaces(
     // Remove duplicate consecutive/pinch vertices in degenerate cycles only check area
     const pts = cycleVerts.map((vid) => vertices2D.get(vid)!);
     const area = polygonSignedArea2D(pts);
-    if (Math.abs(area) < 1e-7) continue;
+    if (Math.abs(area) < 1e-12) continue;
 
     if (area > 0) {
       positiveCycles.push({ vertexIds: cycleVerts, pts, area });
@@ -197,7 +197,7 @@ export function extractPlanarFaces(
     const testPt = interiorPointOfPolygon2D(neg.pts);
     for (const pos of sortedPos) {
       // Negative cycle must have smaller abs area than enclosing positive cycle
-      if (Math.abs(neg.area) >= pos.area - 1e-7) continue;
+      if (Math.abs(neg.area) >= pos.area - 1e-12) continue;
       // Make sure neg isn't the outer boundary of a separate component outside pos
       if (pointInPolygon2D(testPt, pos.pts)) {
         // Also verify vertices are inside or on boundary of pos (not outside)

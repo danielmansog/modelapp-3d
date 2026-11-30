@@ -99,9 +99,12 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      restar, recortar, intersecar y dividir; valida el resultado antes de aplicarlo
   planeCut.ts        corte de un objeto cerrado por un plano: cortador de semiespacio, split,
                      separación de las mitades y nombres «Pieza (1)» / «Pieza (2)»
+  joints.ts          uniones entre piezas: contacto entre caras enfrentadas, generación del macho
+                     y la hembra (clavija, espiga cilíndrica/rectangular y cola de milano) y
+                     aplicación con unión/resta y validación por volumen
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
   __tests__/         kernel, chamfer, groups, orientation, math, curves, intersect,
-                     solidTools, planeCut y triangulate (*.test.ts)
+                     solidTools, planeCut, joints y triangulate (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
@@ -240,6 +243,34 @@ queden visibles y se puedan pulsar. Con varios objetos seleccionados se corta ca
 plano y se informa de los que no se han podido cortar sin impedir el resto. Las booleanas no
 conservan curvas, guías ni suavizado: el resultado es geometría B-Rep nueva y las caras del corte
 quedan planas; los cilindros y polígonos se facetán según sus segmentos.
+
+## Impresión 3D: uniones entre piezas
+
+`joints.ts` implementa encajes entre dos objetos cerrados. `findJointContact(model, faceA,
+faceB)` valida que las caras son de objetos distintos, paralelas, con normales opuestas y en
+contacto o separadas a lo largo de la normal (tolerancia `1e-4`), y devuelve el sistema de
+referencia (origen en A, normal A→B, base `u`/`v`) y la separación. Las piezas que se solapan se
+rechazan.
+
+`generateJointGeometry` crea el macho y la hembra con los parámetros tipo, tamaño (diámetro o
+ancho), profundidad, holgura por lado (0,2 mm por defecto), chaflán, segmentos y giro alrededor
+de la normal. Tipos: `loosePin` (clavija suelta), `dowel` (espiga cilíndrica con plano antigiro
+opcional), `rect` (espiga rectangular) y `dovetail` (cola de milano). La hembra es el macho
+agrandado con la holgura; para que las booleanas sean fiables en piezas de pocos milímetros, la
+entrada se resuelve como un escalón recto más ancho (chaflán de la boca) y el agujero principal,
+restados como dos cilindros/prismas rectos. El sólido `female` que se devuelve es la suma de ambos
+para la previsualización y el volumen esperado.
+
+`applyJoint` une el macho a A (`union`) y resta la hembra a B (`subtract`); la clavija suelta
+resta un agujero en A y otro en B y crea la clavija como objeto aparte. Cada resta se valida
+contra el volumen esperado: si lo quitado no coincide (el agujero atraviesa la pieza) se restaura
+el snapshot y se avisa «La unión atraviesa la pieza: reduce la profundidad». La holgura por lado
+se aplica en las dos dimensiones del encaje; las caras de entrada pueden quedar escalonadas por
+la aproximación del chaflán. Los encajes a presión y las roscas no están soportados.
+
+Los umbrales de volumen y área de las booleanas (`solidTools.ts`, `intersect.ts`, `dcel.ts`,
+`model.weldAndCleanup`) son deliberadamente pequeños (`EPS³`, `1e-12` m²) para admitir piezas de
+impresión de pocos milímetros; un cubo de 20 mm no debe rechazarse por su volumen.
 
 ## Herramientas interactivas
 
