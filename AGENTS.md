@@ -80,7 +80,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      perfiles que cruzan el eje o ejes perpendiculares al perfil
   transforms.ts      mover / rotar / escalar / borrar selección (actualiza las curvas afectadas)
   curves.ts          curvas (círculo/polígono y arco): validar (`getCurveLayout`), registrar al
-                     dibujar (`attachCurve`), cambiar segmentos (`setCurveSegments`) y transformar
+                     dibujar (`attachCurve`), cambiar segmentos (`setCurveSegments`, también en
+                     extrusiones simples) y transformar
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
   exporters.ts       triangulateFace (earcut) + exportación OBJ / STL / GLB
@@ -137,8 +138,11 @@ src/styles/app.css   estilos globales
 ## Curvas
 
 Seleccionar un círculo, polígono o arco (clic en cualquiera de sus aristas) muestra en el panel
-Información su radio y un campo **Segmentos** que la regenera (`App.handleSetCurveSegments`). Solo
-funciona con curvas planas: si ya se ha extruido o hay líneas unidas a sus vértices, avisa en la
+Información su radio y un campo **Segmentos** que la regenera (`App.handleSetCurveSegments`).
+Funciona con curvas planas y con extrusiones simples (cilindro, prisma, pieza en D o pared curva):
+`detectExtrusion` reconoce la copia desplazada de la curva, las aristas que las unen y una cara
+lateral de 4 vértices por segmento, y `setCurveSegments` regenera todo junto (base, tapa y
+laterales). Si hay más líneas unidas a sus vértices o la pieza no encaja en ese patrón, avisa en la
 barra de estado y no cambia nada. Las copias con Ctrl llevan su propia curva; las copias de objetos
 completos (`duplicateGroupWithTransform`) todavía no.
 

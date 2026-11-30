@@ -4,6 +4,7 @@ import { executePushPull } from '../pushPull';
 import { moveEntities, rotateEntities, scaleEntities } from '../transforms';
 import { attachCurve, curvePoints, getCurveLayout, setCurveSegments } from '../curves';
 import { Curve, SelectionState, Vec3 } from '../types';
+import { computePolygonNormal, dot3 } from '../math';
 
 type CurveData = Omit<Curve, 'id'>;
 
@@ -34,6 +35,34 @@ function totalArea(model: BRepModel): number {
   for (const f of model.faces.values()) a += model.computeFaceArea(f.id);
   return a;
 }
+
+/** Sólido cerrado, normales hacia fuera y volumen esperado (como en orientation.test.ts). */
+function expectClosedOutward(model: BRepModel, expectedVolume: number) {
+  const directed = new Set<string>();
+  for (const f of model.faces.values()) {
+    const pts = f.outerLoop.map((id) => model.vertices.get(id)!.p);
+    expect(dot3(computePolygonNormal(pts), f.normal)).toBeGreaterThan(0.99);
+    for (const loop of [f.outerLoop, ...f.holes]) {
+      for (let i = 0; i < loop.length; i++) {
+        const k = `${loop[i]}>${loop[(i + 1) % loop.length]}`;
+        expect(directed.has(k), 'arista recorrida dos veces en el mismo sentido').toBe(false);
+        directed.add(k);
+      }
+    }
+  }
+  for (const k of directed) {
+    const [a, b] = k.split('>');
+    expect(directed.has(`${b}>${a}`), 'sólido abierto').toBe(true);
+  }
+  let v = 0;
+  for (const f of model.faces.values()) {
+    const p = model.vertices.get(f.outerLoop[0])!.p;
+    v += (dot3(p, f.normal) * model.computeFaceArea(f.id)) / 3;
+  }
+  expect(v).toBeCloseTo(expectedVolume, 6);
+}
+
+const polygonArea = (n: number, r: number) => 0.5 * n * r * r * Math.sin((2 * Math.PI) / n);
 
 function selectAll(model: BRepModel): SelectionState {
   return { edges: new Set(model.edges.keys()), faces: new Set(model.faces.keys()), guides: new Set() };
@@ -118,16 +147,87 @@ describe('Curvas: cambiar el número de segmentos', () => {
     expect(model.computeFaceArea(face.id)).toBeCloseTo(segArea(24), 6);
   });
 
-  it('rechaza cambiar una curva ya extruida sin tocar el modelo', () => {
+  it('regenera un cilindro extruido: base, tapa y caras laterales', () => {
     const model = new BRepModel();
     const c = drawCurve(model, circleData({ x: 0, y: 0, z: 0 }, 1, 12));
-    const faceId = Array.from(model.faces.keys())[0];
-    executePushPull(model, faceId, 2);
+    executePushPull(model, Array.from(model.faces.keys())[0], 2);
+    expect(model.faces.size).toBe(14);
+    expectClosedOutward(model, polygonArea(12, 1) * 2);
+
+    const res = setCurveSegments(model, c.id, 32);
+    expect(res.ok).toBe(true);
+    expect(model.faces.size).toBe(34);
+    expect(model.edges.size).toBe(32 * 3);
+    expect(model.vertices.size).toBe(64);
+    expectClosedOutward(model, polygonArea(32, 1) * 2);
+    expect(getCurveLayout(model, c.id)).not.toBeNull();
+
+    expect(setCurveSegments(model, c.id, 6).ok).toBe(true);
+    expect(model.faces.size).toBe(8);
+    expectClosedOutward(model, polygonArea(6, 1) * 2);
+  });
+
+  it('regenera un cilindro extruido hacia abajo', () => {
+    const model = new BRepModel();
+    const c = drawCurve(model, circleData({ x: 1, y: 2, z: 0 }, 0.5, 8));
+    executePushPull(model, Array.from(model.faces.keys())[0], -1.5);
+    expect(setCurveSegments(model, c.id, 20).ok).toBe(true);
+    expect(model.faces.size).toBe(22);
+    expectClosedOutward(model, polygonArea(20, 0.5) * 1.5);
+  });
+
+  it('regenera una pieza en D (arco con cuerda) extruida', () => {
+    const model = new BRepModel();
+    const data: CurveData = {
+      kind: 'arc',
+      center: { x: 0, y: 0, z: 0 },
+      normal: { x: 0, y: 0, z: 1 },
+      startDir: { x: 1, y: 0, z: 0 },
+      radius: 2,
+      sweep: Math.PI,
+      segments: 8,
+    };
+    const pts = curvePoints(data);
+    const c = drawCurve(model, data);
+    model.addEdge(pts[pts.length - 1], pts[0], { autoFace: true });
+    executePushPull(model, Array.from(model.faces.keys())[0], 1);
+    const segArea = (n: number) => 0.5 * 4 * n * Math.sin(Math.PI / n);
+    expectClosedOutward(model, segArea(8));
+
+    expect(setCurveSegments(model, c.id, 24).ok).toBe(true);
+    // Base y tapa + 24 laterales curvos + el lateral plano de la cuerda.
+    expect(model.faces.size).toBe(27);
+    expectClosedOutward(model, segArea(24));
+  });
+
+  it('empujar la tapa otra vez alarga el cilindro y sigue siendo regenerable', () => {
+    const model = new BRepModel();
+    const c = drawCurve(model, circleData({ x: 0, y: 0, z: 0 }, 1, 12));
+    const res1 = executePushPull(model, Array.from(model.faces.keys())[0], 1);
+    executePushPull(model, res1.newFaceId!, 1);
+    expect(setCurveSegments(model, c.id, 24).ok).toBe(true);
+    expectClosedOutward(model, polygonArea(24, 1) * 2);
+  });
+
+  it('rechaza un cilindro con una línea unida a la tapa sin tocar el modelo', () => {
+    const model = new BRepModel();
+    const c = drawCurve(model, circleData({ x: 0, y: 0, z: 0 }, 1, 12));
+    executePushPull(model, Array.from(model.faces.keys())[0], 1);
+    model.addEdge({ x: 1, y: 0, z: 1 }, { x: 3, y: 0, z: 1 }, { autoFace: true });
     const snapshot = JSON.stringify(model.serialize());
 
     const res = setCurveSegments(model, c.id, 24);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toMatch(/extruida/);
+    if (!res.ok) expect(res.error).toMatch(/extrusión simple/);
+    expect(JSON.stringify(model.serialize())).toBe(snapshot);
+  });
+
+  it('rechaza un círculo con una línea unida a un vértice', () => {
+    const model = new BRepModel();
+    const c = drawCurve(model, circleData({ x: 0, y: 0, z: 0 }, 1, 12));
+    model.addEdge({ x: 1, y: 0, z: 0 }, { x: 3, y: 0, z: 0 }, { autoFace: true });
+    const snapshot = JSON.stringify(model.serialize());
+    expect(setCurveSegments(model, c.id, 24).ok).toBe(false);
     expect(JSON.stringify(model.serialize())).toBe(snapshot);
   });
 
