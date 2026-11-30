@@ -355,6 +355,18 @@ export class MoveTool implements ModelingTool {
   onPointerMove(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
     const ov = createEmptyOverlay();
     ov.inference = inf;
+    if (!this.basePt && ctx.axisLock) {
+      // Eje bloqueado con las flechas antes del punto base: se muestra por dónde se moverá.
+      const dir =
+        ctx.axisLock === 'x' ? { x: 1, y: 0, z: 0 } : ctx.axisLock === 'y' ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+      const color = ctx.axisLock === 'x' ? '#DC2626' : ctx.axisLock === 'y' ? '#16A34A' : '#2563EB';
+      ov.previewEdges.push({
+        a: add3(inf.point, scale3(dir, -100)),
+        b: add3(inf.point, scale3(dir, 100)),
+        color,
+        dashed: true,
+      });
+    }
     if (this.basePt && this.tempSel) {
       this.copyMode = e.ctrlKey || this.copyMode;
       this.lastPt = { ...inf.point };
