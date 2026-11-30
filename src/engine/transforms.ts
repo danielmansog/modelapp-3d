@@ -1,6 +1,7 @@
 import { BRepModel } from './model';
 import { SelectionState, Vec3 } from './types';
 import { add3, cross3, dot3, normalize3, scale3, sub3 } from './math';
+import { transformCurveData, transformCurves } from './curves';
 
 export function collectAffectedVertices(model: BRepModel, selection: SelectionState): Set<string> {
   const vertIds = new Set<string>();
@@ -39,6 +40,16 @@ function duplicateSelectionGeometry(
   }
 
   const touchedEdgeIds: string[] = [];
+  // Curvas copiadas: la copia lleva su propia curva transformada.
+  const curveCopies = new Map<string, string | null>();
+  const copiedCurveId = (curveId: string): string | null => {
+    if (!curveCopies.has(curveId)) {
+      const orig = model.curves.get(curveId);
+      const data = orig ? transformCurveData(orig, transformPoint) : null;
+      curveCopies.set(curveId, orig && data ? model.addCurve({ ...orig, ...data }).id : null);
+    }
+    return curveCopies.get(curveId)!;
+  };
   for (const eId of edgesToCopy) {
     const e = model.edges.get(eId);
     if (!e) continue;
@@ -50,6 +61,10 @@ function duplicateSelectionGeometry(
       soft: e.soft,
       smooth: e.smooth,
     });
+    if (e.curveId && created.length === 1 && created[0].id !== e.id) {
+      const cid = copiedCurveId(e.curveId);
+      if (cid) created[0].curveId = cid;
+    }
     for (const ce of created) touchedEdgeIds.push(ce.id);
   }
 
@@ -171,6 +186,7 @@ export function moveEntities(
   }
 
   const vertIds = collectAffectedVertices(model, selection);
+  transformCurves(model, vertIds, (p) => add3(p, delta));
   for (const vid of vertIds) {
     const v = model.vertices.get(vid);
     if (v) {
@@ -242,6 +258,7 @@ export function rotateEntities(
   }
 
   const vertIds = collectAffectedVertices(model, selection);
+  transformCurves(model, vertIds, (p) => rotatePointAroundAxis(p, origin, axis, angleRad));
   for (const vid of vertIds) {
     const v = model.vertices.get(vid);
     if (v) {
@@ -258,6 +275,11 @@ export function scaleEntities(
   factors: Vec3
 ): void {
   const vertIds = collectAffectedVertices(model, selection);
+  transformCurves(model, vertIds, (p) => ({
+    x: pivot.x + (p.x - pivot.x) * factors.x,
+    y: pivot.y + (p.y - pivot.y) * factors.y,
+    z: pivot.z + (p.z - pivot.z) * factors.z,
+  }));
   for (const vid of vertIds) {
     const v = model.vertices.get(vid);
     if (v) {

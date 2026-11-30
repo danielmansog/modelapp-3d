@@ -78,7 +78,9 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   revolve.ts         revolución de una cara alrededor de un eje (360° o parcial con tapas),
                      sustituye el perfil y suelda los anillos. `revolveAxisProblem` rechaza
                      perfiles que cruzan el eje o ejes perpendiculares al perfil
-  transforms.ts      mover / rotar / escalar / borrar selección
+  transforms.ts      mover / rotar / escalar / borrar selección (actualiza las curvas afectadas)
+  curves.ts          curvas (círculo/polígono y arco): validar (`getCurveLayout`), registrar al
+                     dibujar (`attachCurve`), cambiar segmentos (`setCurveSegments`) y transformar
   inference.ts       motor de inferencias (puntos finales, medios, ejes, caras) y picking de caras
   screenCache.ts     proyección cacheada de vértices a pantalla (picking rápido)
   exporters.ts       triangulateFace (earcut) + exportación OBJ / STL / GLB
@@ -87,7 +89,7 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
                      cuadro de selección y deducir objetos seleccionados
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer, groups, orientation y math (*.test.ts)
+  __tests__/         kernel, chamfer, groups, orientation, math y curves (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
@@ -125,6 +127,20 @@ src/styles/app.css   estilos globales
   suelda de nuevo los vértices aislados.
 - Deshacer = snapshot completo (`serialize`) apilado en `App.tsx` cuando una herramienta llama a
   `callbacks.onModelMutated(true)`.
+- Curvas (`Curve` en `model.curves`): círculos/polígonos y arcos guardan centro, eje, dirección
+  inicial, radio, ángulo y segmentos; sus aristas llevan `Edge.curveId`. El orden de los vértices
+  se deduce de la geometría, así que una curva cortada, deformada o con aristas de más/menos deja
+  de ser válida (`getCurveLayout` → `null`) y se trata como aristas sueltas; `pruneCurves` (en
+  `cleanupUnusedVertices`) elimina las que ya no tienen aristas. Quien mueva vértices de una curva
+  entera debe actualizarla antes (`transformCurves`), o dejará de ser válida.
+
+## Curvas
+
+Seleccionar un círculo, polígono o arco (clic en cualquiera de sus aristas) muestra en el panel
+Información su radio y un campo **Segmentos** que la regenera (`App.handleSetCurveSegments`). Solo
+funciona con curvas planas: si ya se ha extruido o hay líneas unidas a sus vértices, avisa en la
+barra de estado y no cambia nada. Las copias con Ctrl llevan su propia curva; las copias de objetos
+completos (`duplicateGroupWithTransform`) todavía no.
 
 ## Objetos
 
@@ -155,7 +171,9 @@ de frente. Las flechas (`ctx.axisLock`: ← verde, → rojo, ↑ azul,
 ↓ libre) lo fijan; al cambiar el bloqueo, `ToolManager` repite el último `pointermove` para
 refrescar la previsualización.
 
-Archivos: `SelectTool.ts`, `DrawTools.ts` (línea, rectángulo, círculo/polígono, arco),
+Archivos: `SelectTool.ts` (un clic en una arista de una curva selecciona la curva entera),
+`DrawTools.ts` (línea, rectángulo, círculo/polígono, arco; los tres últimos registran su curva y
+aceptan `Ns` en el VCB, p. ej. `48s`, para el número de lados/segmentos),
 `ModifyTools.ts` (borrar, empujar/tirar, equidistancia, mover, rotar, escalar, pintar),
 `MeasureTools.ts` (medir, transportador, acotación, orbitar, desplazar, zoom),
 `ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `RevolveTool.ts` (revolución
@@ -170,8 +188,9 @@ eventos).
 4. Botón en `ui/LeftToolbar.tsx` (`PRIMARY_TOOLS` o `EXTRA_TOOLS`) y comando en `ui/SearchPalette.tsx`.
 5. Atajo de teclado opcional en el `onKeyDown` de `App.tsx`; menú contextual en `ui/ContextMenu.tsx`.
 
-Teclado: `App.tsx` captura los caracteres `[0-9.,;-]` hacia el VCB y Enter llama a
-`toolManager.submitVCB`. Las teclas **no** se reenvían a `ModelingTool.onKeyDown` (está declarado
+Teclado: `App.tsx` captura los caracteres `[0-9.,;-]` hacia el VCB y, con una medida a medio
+escribir, también letras y espacios (unidades y sufijos como `50cm` o `48s`, en vez de atajos);
+Enter llama a `toolManager.submitVCB`. Las teclas **no** se reenvían a `ModelingTool.onKeyDown` (está declarado
 pero no se usa). Formato de VCB habitual: `valor` o `valor;valor` (p. ej. `radio;segmentos`).
 
 ## Convenciones

@@ -1,4 +1,5 @@
-import { InferenceResult, Plane, Vec3 } from '../../engine/types';
+import { Curve, InferenceResult, Plane, Vec3 } from '../../engine/types';
+import { MAX_CURVE_SEGMENTS, attachCurve } from '../../engine/curves';
 import {
   add3,
   cross3,
@@ -32,6 +33,13 @@ function drawingPlane(ctx: ToolContext, start: Vec3 | null, normal: Vec3): Plane
     return { normal: n, d: 0 };
   }
   return { normal, d: -dot3(normal, start) };
+}
+
+/** Interpreta "Ns" (p. ej. "48s") del cuadro de medidas como número de segmentos. */
+function parseSegmentsInput(raw: string, min: number): number | null {
+  const m = raw.trim().toLowerCase().match(/^(\d+)\s*s$/);
+  if (!m) return null;
+  return Math.max(min, Math.min(MAX_CURVE_SEGMENTS, parseInt(m[1], 10)));
 }
 
 /** Normal del plano para el primer clic: la de la cara inferida o, si no hay, la de la vista. */
@@ -264,8 +272,12 @@ export class RectangleTool implements ModelingTool {
 export class CircleTool implements ModelingTool {
   id: 'circle' | 'polygon' = 'circle';
   name = 'Círculo';
-  defaultStatus = 'Haz clic en el centro del círculo. Escribe el radio o "Ns" (ej. 8s) para lados.';
   vcbLabel = 'Radio';
+
+  get defaultStatus(): string {
+    const what = this.id === 'polygon' ? 'del polígono' : 'del círculo';
+    return `Haz clic en el centro ${what} (${this.sides} lados). Escribe el radio, o "Ns" (ej. 48s) para cambiar los lados.`;
+  }
 
   protected center: Vec3 | null = null;
   protected normal: Vec3 = { x: 0, y: 0, z: 1 };
@@ -280,6 +292,27 @@ export class CircleTool implements ModelingTool {
 
   getConstraintPlane(ctx: ToolContext): Plane | null {
     return drawingPlane(ctx, this.center, this.normal);
+  }
+
+  /** Dibuja el círculo/polígono y lo registra como curva para poder cambiar sus lados después. */
+  private commitCircle(ctx: ToolContext, center: Vec3, radius: number): void {
+    const pts = this.buildPoints(center, radius);
+    const edges = ctx.model.addEdgeLoop(pts, true, { autoFace: true });
+    const data: Omit<Curve, 'id'> = {
+      kind: 'circle',
+      center,
+      normal: this.normal,
+      startDir: planeBasis(this.normal).u,
+      radius,
+      sweep: Math.PI * 2,
+      segments: this.sides,
+    };
+    attachCurve(ctx.model, data, edges);
+    ctx.callbacks.onModelMutated(true);
+    ctx.refreshModelView();
+    this.center = null;
+    ctx.clearOverlay();
+    ctx.callbacks.onStatusChange(this.defaultStatus);
   }
 
   private buildPoints(center: Vec3, radius: number): Vec3[] {
@@ -303,12 +336,7 @@ export class CircleTool implements ModelingTool {
 
     const r = dist3(this.center, inf.point);
     if (r < 1e-4) return;
-    const pts = this.buildPoints(this.center, r);
-    ctx.model.addEdgeLoop(pts, true, { autoFace: true });
-    ctx.callbacks.onModelMutated(true);
-    ctx.refreshModelView();
-    this.center = null;
-    ctx.clearOverlay();
+    this.commitCircle(ctx, this.center, r);
   }
 
   onPointerMove(ctx: ToolContext, _e: PointerEvent, inf: InferenceResult): void {
@@ -328,23 +356,18 @@ export class CircleTool implements ModelingTool {
   onPointerUp(): void {}
 
   onVCBSubmit(ctx: ToolContext, raw: string): boolean {
-    const trimmed = raw.trim().toLowerCase();
-    const sidesMatch = trimmed.match(/^(\d+)s$/);
-    if (sidesMatch) {
-      const n = Math.max(3, Math.min(96, parseInt(sidesMatch[1], 10)));
+    const n = parseSegmentsInput(raw, 3);
+    if (n !== null) {
       this.sides = n;
-      ctx.callbacks.onStatusChange(`Lados ajustados a ${n}`);
+      ctx.callbacks.onStatusChange(
+        this.center ? `Lados: ${n}. Arrastra o escribe el radio y pulsa Enter.` : this.defaultStatus
+      );
       return true;
     }
     if (!this.center) return false;
     const r = parseSingleMeasurement(raw, ctx.getUnits());
     if (r === null || r <= 1e-4) return false;
-    const pts = this.buildPoints(this.center, r);
-    ctx.model.addEdgeLoop(pts, true, { autoFace: true });
-    ctx.callbacks.onModelMutated(true);
-    ctx.refreshModelView();
-    this.center = null;
-    ctx.clearOverlay();
+    this.commitCircle(ctx, this.center, r);
     return true;
   }
 
@@ -357,8 +380,11 @@ export class CircleTool implements ModelingTool {
 export class ArcTool implements ModelingTool {
   id = 'arc' as const;
   name = 'Arco de 2 puntos';
-  defaultStatus = 'Haz clic en el punto inicial, luego en el final, y define la curvatura.';
   vcbLabel = 'Curvatura';
+
+  get defaultStatus(): string {
+    return `Haz clic en el punto inicial, luego en el final, y define la curvatura (${this.segments} segmentos; escribe "Ns", ej. 32s, para cambiarlos).`;
+  }
 
   private p1: Vec3 | null = null;
   private p2: Vec3 | null = null;
@@ -370,16 +396,21 @@ export class ArcTool implements ModelingTool {
   }
 
   private buildArcPoints(p1: Vec3, p2: Vec3, bulgePt: Vec3): Vec3[] {
+    return this.buildArc(p1, p2, bulgePt).pts;
+  }
+
+  /** Puntos del arco y, si es un arco válido, su definición como curva. */
+  private buildArc(p1: Vec3, p2: Vec3, bulgePt: Vec3): { pts: Vec3[]; curve?: Omit<Curve, 'id'> } {
     const chord = sub3(p2, p1);
     const cLen = len3(chord);
-    if (cLen < 1e-4) return [p1, p2];
+    if (cLen < 1e-4) return { pts: [p1, p2] };
     const mid = scale3(add3(p1, p2), 0.5);
     const perpRaw = sub3(bulgePt, mid);
     const chordDir = normalize3(chord);
     const along = scale3(chordDir, dot3(perpRaw, chordDir));
     const perpVec = sub3(perpRaw, along);
     const h = len3(perpVec);
-    if (h < 1e-4) return [p1, p2];
+    if (h < 1e-4) return { pts: [p1, p2] };
 
     const perpDir = normalize3(perpVec);
     // Circle passing through p1, p2, and (mid + perpVec)
@@ -393,7 +424,7 @@ export class ArcTool implements ModelingTool {
 
     // Plane basis with u = v1, v = orthogonal in arc plane toward vMid
     const arcNormal = normalize3(cross3(v1, vMid));
-    if (len3(arcNormal) < 0.5) return [p1, p2];
+    if (len3(arcNormal) < 0.5) return { pts: [p1, p2] };
     const ortho = normalize3(cross3(arcNormal, v1));
     const endAngleRaw = Math.atan2(dot3(v2, ortho), dot3(v2, v1));
     const totalAngle = endAngleRaw >= 0 ? endAngleRaw : endAngleRaw + Math.PI * 2;
@@ -403,7 +434,10 @@ export class ArcTool implements ModelingTool {
       const ang = (i / this.segments) * totalAngle;
       pts.push(add3(center, add3(scale3(v1, Math.cos(ang) * radius), scale3(ortho, Math.sin(ang) * radius))));
     }
-    return pts;
+    return {
+      pts,
+      curve: { kind: 'arc', center, normal: arcNormal, startDir: v1, radius, sweep: totalAngle, segments: this.segments },
+    };
   }
 
   onPointerDown(ctx: ToolContext, e: PointerEvent, inf: InferenceResult): void {
@@ -421,13 +455,23 @@ export class ArcTool implements ModelingTool {
       return;
     }
 
-    const pts = this.buildArcPoints(this.p1, this.p2, inf.point);
-    ctx.model.addEdgeLoop(pts, false, { autoFace: true });
+    const { pts, curve } = this.buildArc(this.p1, this.p2, inf.point);
+    const edges = ctx.model.addEdgeLoop(pts, false, { autoFace: true });
+    if (curve) attachCurve(ctx.model, curve, edges);
     ctx.callbacks.onModelMutated(true);
     ctx.refreshModelView();
     this.p1 = null;
     this.p2 = null;
     ctx.clearOverlay();
+    ctx.callbacks.onStatusChange(this.defaultStatus);
+  }
+
+  onVCBSubmit(ctx: ToolContext, raw: string): boolean {
+    const n = parseSegmentsInput(raw, 2);
+    if (n === null) return false;
+    this.segments = n;
+    ctx.callbacks.onStatusChange(this.p1 ? `Segmentos: ${n}. Sigue dibujando el arco.` : this.defaultStatus);
+    return true;
   }
 
   onPointerMove(ctx: ToolContext, _e: PointerEvent, inf: InferenceResult): void {

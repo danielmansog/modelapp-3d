@@ -10,6 +10,7 @@ import {
   ViewStyleState,
 } from './engine/types';
 import { deleteSelection } from './engine/transforms';
+import { getSelectedCurves, setCurveSegments } from './engine/curves';
 import { exportGLBBase64, exportOBJ, exportSTL } from './engine/exporters';
 import { importObjectIntoModel } from './engine/importers';
 import {
@@ -532,6 +533,40 @@ export const App: React.FC = () => {
     );
   }, [handleModelMutated, refreshView]);
 
+  const handleSetCurveSegments = useCallback(
+    (segments: number) => {
+      const selection = selectionRef.current;
+      const curves = getSelectedCurves(modelRef.current, selection);
+      if (curves.length === 0) {
+        setStatusText('Selecciona un círculo, polígono o arco para cambiar sus segmentos.');
+        return;
+      }
+      let changed = 0;
+      let error: string | null = null;
+      for (const layout of curves) {
+        const res = setCurveSegments(modelRef.current, layout.curve.id, segments);
+        if (!res.ok) {
+          error = res.error;
+          continue;
+        }
+        // La selección pasa de las aristas antiguas a las regeneradas.
+        for (const eid of layout.edgeIds) selection.edges.delete(eid);
+        for (const eid of res.edgeIds) selection.edges.add(eid);
+        changed++;
+      }
+      for (const fid of Array.from(selection.faces)) {
+        if (!modelRef.current.faces.has(fid)) selection.faces.delete(fid);
+      }
+      if (changed > 0) {
+        handleModelMutated(true);
+        refreshView();
+      }
+      if (error) setStatusText(changed > 0 ? `${changed} curva(s) actualizadas. ${error}` : error);
+      else setStatusText(`Segmentos cambiados a ${segments}.`);
+    },
+    [handleModelMutated, refreshView]
+  );
+
   const handleExplodeObject = useCallback(
     (onlyGroupId?: string) => {
       const groupIds = onlyGroupId
@@ -722,6 +757,13 @@ export const App: React.FC = () => {
       if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9.,;\-]$/.test(e.key)) {
         e.preventDefault();
         setVcbTyping((prev) => (prev === null ? e.key : prev + e.key));
+        return;
+      }
+      // Con una medida a medio escribir, las letras son unidades o sufijos ("50cm", "48s"),
+      // no atajos de herramienta.
+      if (vcbTyping !== null && !e.ctrlKey && !e.altKey && !e.metaKey && /^[a-zA-Z ]$/.test(e.key)) {
+        e.preventDefault();
+        setVcbTyping((prev) => (prev ?? '') + e.key);
         return;
       }
 
@@ -948,6 +990,7 @@ export const App: React.FC = () => {
           onReverseSelectedFaces={handleReverseSelectedFaces}
           onCreateObject={handleCreateObject}
           onExplodeObject={() => handleExplodeObject()}
+          onSetCurveSegments={handleSetCurveSegments}
         />
 
         {tooltip && tooltip.label && (

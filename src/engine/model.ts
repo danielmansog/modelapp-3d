@@ -1,4 +1,5 @@
 import {
+  Curve,
   Dimension,
   Edge,
   EntityGroup,
@@ -52,6 +53,7 @@ export class BRepModel {
   guides = new Map<string, GuideLine>();
   dimensions = new Map<string, Dimension>();
   groups = new Map<string, EntityGroup>();
+  curves = new Map<string, Curve>();
   customMaterials = new Map<string, MaterialDef>();
   units: UnitType = 'm';
 
@@ -62,6 +64,7 @@ export class BRepModel {
     this.guides.clear();
     this.dimensions.clear();
     this.groups.clear();
+    this.curves.clear();
   }
 
   clone(): BRepModel {
@@ -100,6 +103,12 @@ export class BRepModel {
         faceIds: [...grp.faceIds],
         guideIds: [...grp.guideIds],
         dimensionIds: [...grp.dimensionIds],
+      })),
+      curves: Array.from(this.curves.values()).map((c) => ({
+        ...c,
+        center: cloneV3(c.center),
+        normal: cloneV3(c.normal),
+        startDir: cloneV3(c.startDir),
       })),
       customMaterials: Array.from(this.customMaterials.values()),
     };
@@ -147,6 +156,14 @@ export class BRepModel {
         guideIds: [...(grp.guideIds || [])],
         dimensionIds: [...(grp.dimensionIds || [])],
         hidden: grp.hidden,
+      });
+    }
+    for (const c of data.curves || []) {
+      this.curves.set(c.id, {
+        ...c,
+        center: cloneV3(c.center),
+        normal: cloneV3(c.normal),
+        startDir: cloneV3(c.startDir),
       });
     }
     this.customMaterials.clear();
@@ -833,6 +850,37 @@ export class BRepModel {
         this.vertices.delete(vid);
       }
     }
+    this.pruneCurves();
+  }
+
+  /** Registra una curva nueva (sin aristas asociadas todavía). */
+  addCurve(data: Omit<Curve, 'id'>): Curve {
+    const curve: Curve = {
+      ...data,
+      id: nextId('c'),
+      center: cloneV3(data.center),
+      normal: normalize3(data.normal),
+      startDir: normalize3(data.startDir),
+    };
+    this.curves.set(curve.id, curve);
+    return curve;
+  }
+
+  /** Elimina las curvas que ya no tienen aristas y las marcas de curvas inexistentes. */
+  pruneCurves(): void {
+    if (this.curves.size === 0) {
+      for (const e of this.edges.values()) if (e.curveId) delete e.curveId;
+      return;
+    }
+    const used = new Set<string>();
+    for (const e of this.edges.values()) {
+      if (!e.curveId) continue;
+      if (this.curves.has(e.curveId)) used.add(e.curveId);
+      else delete e.curveId;
+    }
+    for (const id of Array.from(this.curves.keys())) {
+      if (!used.has(id)) this.curves.delete(id);
+    }
   }
 
   /**
@@ -1435,6 +1483,11 @@ export class BRepModel {
             soft: e.soft,
             smooth: e.smooth,
           };
+          // La curva acompaña a la copia del objeto; la arista que queda fuera la pierde.
+          if (e.curveId) {
+            newE.curveId = e.curveId;
+            delete e.curveId;
+          }
           this.edges.set(newE.id, newE);
           edgeSet.delete(eid);
           edgeSet.add(newE.id);

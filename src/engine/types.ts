@@ -30,6 +30,28 @@ export interface Edge {
    * shared by all rails of the same bevel (`true` in files saved by older versions).
    */
   bevel?: boolean | string;
+  /** Curva (círculo/polígono o arco) a la que pertenece esta arista; ver `Curve`. */
+  curveId?: string;
+}
+
+/**
+ * Círculo, polígono regular o arco dibujado como cadena de aristas rectas. Guarda la definición
+ * geométrica para poder regenerarlo con otro número de segmentos. Sus aristas llevan `curveId`;
+ * el orden de los vértices se deduce de la geometría (ángulo desde `startDir`), así que la curva
+ * deja de ser válida si se corta, se deforma o se le quitan aristas (ver `getCurveLayout`).
+ */
+export interface Curve {
+  id: string;
+  kind: 'circle' | 'arc';
+  center: Vec3;
+  /** Eje de la curva (unitario). Los ángulos crecen en sentido antihorario alrededor de él. */
+  normal: Vec3;
+  /** Dirección (unitaria, en el plano) del primer vértice desde el centro. */
+  startDir: Vec3;
+  radius: number;
+  /** Ángulo barrido en radianes: 2π en un círculo. */
+  sweep: number;
+  segments: number;
 }
 
 export interface Face {
@@ -97,6 +119,7 @@ export interface ModelSnapshot {
   guides: GuideLine[];
   dimensions: Dimension[];
   groups?: EntityGroup[];
+  curves?: Curve[];
   customMaterials?: MaterialDef[];
 }
 

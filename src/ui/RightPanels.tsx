@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Palette, Info, Sliders, Camera, HelpCircle, X } from 'lucide-react';
 import { BUILTIN_MATERIALS, getMaterialDef } from '../engine/materials';
 import { BRepModel } from '../engine/model';
@@ -10,6 +10,7 @@ import {
   ViewStyleState,
 } from '../engine/types';
 import { formatArea, formatLength } from '../engine/math';
+import { MAX_CURVE_SEGMENTS, getSelectedCurves, minCurveSegments } from '../engine/curves';
 
 export type RightPanelTab = 'materials' | 'info' | 'styles' | 'views' | 'help' | null;
 
@@ -31,7 +32,46 @@ interface RightPanelsProps {
   onReverseSelectedFaces: () => void;
   onCreateObject: () => void;
   onExplodeObject: () => void;
+  /** Cambia el número de segmentos de las curvas (círculos, polígonos, arcos) seleccionadas. */
+  onSetCurveSegments: (segments: number) => void;
 }
+
+/** Campo numérico para cambiar los segmentos; aplica con Enter o con el botón. */
+const SegmentsField: React.FC<{ value: number | null; min: number; onApply: (n: number) => void }> = ({
+  value,
+  min,
+  onApply,
+}) => {
+  const [text, setText] = useState(value === null ? '' : String(value));
+  useEffect(() => setText(value === null ? '' : String(value)), [value]);
+  const n = parseInt(text, 10);
+  const valid = Number.isFinite(n) && n >= min && n <= MAX_CURVE_SEGMENTS && n !== value;
+  const apply = () => {
+    if (valid) onApply(n);
+  };
+  return (
+    <div className="segments-field">
+      <label htmlFor="curve-segments">Segmentos</label>
+      <input
+        id="curve-segments"
+        type="number"
+        min={min}
+        max={MAX_CURVE_SEGMENTS}
+        step={1}
+        value={text}
+        placeholder={value === null ? 'varios' : undefined}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') apply();
+          if (e.key === 'Escape') setText(value === null ? '' : String(value));
+        }}
+      />
+      <button type="button" className="tray-btn" disabled={!valid} onClick={apply}>
+        Aplicar
+      </button>
+    </div>
+  );
+};
 
 export const RightPanels: React.FC<RightPanelsProps> = ({
   activeTab,
@@ -51,6 +91,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onReverseSelectedFaces,
   onCreateObject,
   onExplodeObject,
+  onSetCurveSegments,
 }) => {
   const [matCategory, setMatCategory] = useState<string>('Todos');
   const [customHex, setCustomHex] = useState('#3B82F6');
@@ -76,6 +117,19 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
     model.groups.has(id)
   );
   const hasSelectedGroups = selectedGroupIds.length > 0;
+  const selectedCurves = getSelectedCurves(model, selection);
+  const curveSegmentsValue =
+    selectedCurves.length > 0 && selectedCurves.every((c) => c.curve.segments === selectedCurves[0].curve.segments)
+      ? selectedCurves[0].curve.segments
+      : null;
+  const curveMinSegments = selectedCurves.some((c) => c.curve.kind === 'circle')
+    ? minCurveSegments('circle')
+    : minCurveSegments('arc');
+  // Selección formada exactamente por una curva (y, como mucho, las caras que encierra).
+  const singleCurve =
+    !hasSelectedGroups && selectedCurves.length === 1 && selection.edges.size === selectedCurves[0].edgeIds.length
+      ? selectedCurves[0].curve
+      : null;
   const hasAnySelection =
     selection.faces.size > 0 ||
     selection.edges.size > 0 ||
@@ -93,6 +147,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         : [{ k: 'Nombres', v: groups.map((g) => g.name).join(', ') }]),
       { k: 'Caras', v: String(groupFaces) },
       { k: 'Aristas', v: String(groupEdges) },
+    ];
+  } else if (singleCurve) {
+    const deg = (singleCurve.sweep * 180) / Math.PI;
+    infoTitle = singleCurve.kind === 'arc' ? 'Arco (1)' : 'Círculo / polígono (1)';
+    infoDetails = [
+      { k: 'Radio', v: formatLength(singleCurve.radius, units) },
+      ...(singleCurve.kind === 'arc' ? [{ k: 'Ángulo', v: `${deg.toFixed(1)}°` }] : []),
+      ...(selection.faces.size > 0 ? [{ k: 'Caras', v: String(selection.faces.size) }] : []),
     ];
   } else if (selection.faces.size === 1 && selection.edges.size === 0) {
     const fId = Array.from(selection.faces)[0];
@@ -208,6 +270,9 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                     <strong>{row.v}</strong>
                   </div>
                 ))}
+                {selectedCurves.length > 0 && (
+                  <SegmentsField value={curveSegmentsValue} min={curveMinSegments} onApply={onSetCurveSegments} />
+                )}
                 {hasAnySelection && (
                   <button type="button" className="tray-btn" onClick={onCreateObject}>
                     Crear objeto con la selección

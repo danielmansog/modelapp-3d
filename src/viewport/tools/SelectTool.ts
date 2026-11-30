@@ -5,6 +5,7 @@ import {
   expandSelectionToGroups,
   removeGroupFromSelection,
 } from '../../engine/groups';
+import { findCurveForEdge } from '../../engine/curves';
 import {
   ModelingTool,
   ToolContext,
@@ -41,10 +42,13 @@ function toggleEntitySelection(
   }
 
   switch (entity) {
-    case 'edge':
-      if (toggle && ctx.selection.edges.has(id)) ctx.selection.edges.delete(id);
-      else ctx.selection.edges.add(id);
+    case 'edge': {
+      // Una arista de un círculo o arco selecciona la curva completa.
+      const ids = findCurveForEdge(ctx.model, id)?.edgeIds ?? [id];
+      if (toggle && ctx.selection.edges.has(id)) for (const eid of ids) ctx.selection.edges.delete(eid);
+      else for (const eid of ids) ctx.selection.edges.add(eid);
       break;
+    }
     case 'face':
       if (toggle && ctx.selection.faces.has(id)) ctx.selection.faces.delete(id);
       else ctx.selection.faces.add(id);
