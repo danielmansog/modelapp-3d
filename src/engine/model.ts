@@ -1396,12 +1396,24 @@ export class BRepModel {
       for (const did of grp.dimensionIds) if (this.dimensions.has(did)) dimSet.add(did);
     }
 
-    for (const fid of selection.faces) {
-      const f = this.faces.get(fid);
-      if (!f) continue;
-      faceSet.add(fid);
-      for (const eid of this.getFaceBoundingEdgeIds(f)) {
-        edgeSet.add(eid);
+    if (selection.faces.size > 0) {
+      // Mapa local vértice-vértice → arista: getFaceBoundingEdgeIds es O(aristas) por
+      // cara y con mallas importadas grandes (cientos de miles de caras) se volvía O(n²).
+      const edgeByKey = new Map<string, string>();
+      const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+      for (const e of this.edges.values()) edgeByKey.set(key(e.v1, e.v2), e.id);
+      const collect = (loop: string[]) => {
+        for (let i = 0; i < loop.length; i++) {
+          const eid = edgeByKey.get(key(loop[i], loop[(i + 1) % loop.length]));
+          if (eid) edgeSet.add(eid);
+        }
+      };
+      for (const fid of selection.faces) {
+        const f = this.faces.get(fid);
+        if (!f) continue;
+        faceSet.add(fid);
+        collect(f.outerLoop);
+        for (const h of f.holes) collect(h);
       }
     }
     for (const eid of selection.edges) {
@@ -1461,14 +1473,25 @@ export class BRepModel {
     if (vRemap.size > 0) {
       // Also duplicate edges that are shared between a grouped face and an external face
       // (so the group owns its own edge instances and deleting/moving them doesn't break external faces)
+      // Aristas del grupo que también bordean alguna cara externa (mapa local en lugar
+      // de getFacesForEdge, que recorre todo el modelo por arista).
       const sharedBoundaryEdges = new Set<string>();
+      const groupEdgeByKey = new Map<string, string>();
+      const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
       for (const eid of edgeSet) {
-        for (const f of this.getFacesForEdge(eid)) {
-          if (!faceSet.has(f.id)) {
-            sharedBoundaryEdges.add(eid);
-            break;
-          }
+        const e = this.edges.get(eid);
+        if (e) groupEdgeByKey.set(key(e.v1, e.v2), eid);
+      }
+      const markShared = (loop: string[]) => {
+        for (let i = 0; i < loop.length; i++) {
+          const eid = groupEdgeByKey.get(key(loop[i], loop[(i + 1) % loop.length]));
+          if (eid) sharedBoundaryEdges.add(eid);
         }
+      };
+      for (const f of this.faces.values()) {
+        if (faceSet.has(f.id)) continue;
+        markShared(f.outerLoop);
+        for (const h of f.holes) markShared(h);
       }
 
       for (const eid of Array.from(edgeSet)) {
