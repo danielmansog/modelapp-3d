@@ -12,6 +12,8 @@ import {
   sub3,
 } from '../../engine/math';
 import { clearSelection } from '../../engine/groups';
+import { ScreenPoint } from '../../engine/screenCache';
+import { rotatePointAroundAxis } from '../../engine/transforms';
 import {
   RevolveProfile,
   buildRevolveMesh,
@@ -33,6 +35,14 @@ type Stage = 'profile' | 'axisStart' | 'axisEnd' | 'angle';
 const DEFAULT_SEGMENTS = 32;
 const PREVIEW_COLOR = '#2563EB';
 const AXIS_COLOR = '#DC2626';
+
+/**
+ * Si el coseno entre la vista y el eje baja de este valor, el plano de giro se
+ * ve casi de canto y el ángulo se calcula a partir del movimiento en pantalla.
+ */
+const EDGE_ON_COS = 0.3;
+/** Velocidad mínima (px por radián) para que el arrastre no se dispare. */
+const MIN_SCREEN_SPEED = 60;
 
 /**
  * Inferencias de punto preciso: un clic sobre ellas fija un extremo del eje.
@@ -62,7 +72,10 @@ export class RevolveTool implements ModelingTool {
   private segments = DEFAULT_SEGMENTS;
   private angleDragging = false;
   private angleDragMoved = false;
-  private angleDragLast: number | null = null;
+  /** Ángulo acumulado sin redondear (Mayús redondea solo lo que se muestra). */
+  private angleRaw = 360;
+  private dragLastPlaneAngle: number | null = null;
+  private dragLastScreen: { x: number; y: number } | null = null;
   private dragPointerId: number | null = null;
 
   activate(ctx: ToolContext): void {
@@ -91,7 +104,9 @@ export class RevolveTool implements ModelingTool {
     this.segments = DEFAULT_SEGMENTS;
     this.angleDragging = false;
     this.angleDragMoved = false;
-    this.angleDragLast = null;
+    this.angleRaw = 360;
+    this.dragLastPlaneAngle = null;
+    this.dragLastScreen = null;
     this.dragPointerId = null;
   }
 
@@ -220,6 +235,58 @@ export class RevolveTool implements ModelingTool {
     return (Math.atan2(dot3(current, ortho), dot3(current, this.referenceDir)) * 180) / Math.PI;
   }
 
+  private screenPos(ctx: ToolContext, e: PointerEvent): { x: number; y: number } {
+    const rect = ctx.viewport.container.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  /** El plano perpendicular al eje se ve lo bastante abierto para cortar el rayo con él. */
+  private planeAngleUsable(ctx: ToolContext, ndcX: number, ndcY: number): boolean {
+    if (!this.axisDir) return false;
+    const ray = ctx.viewport.cameraController.rayFromNDC(ndcX, ndcY);
+    return Math.abs(dot3(normalize3(ray.dir), this.axisDir)) >= EDGE_ON_COS;
+  }
+
+  /**
+   * Incremento de ángulo para un desplazamiento del ratón en pantalla cuando el
+   * plano de giro se ve de canto: equivale a arrastrar el punto del borde del
+   * giro más cercano a la cámara, que es el que se mueve de lado en pantalla.
+   */
+  private screenDeltaAngleDeg(
+    ctx: ToolContext,
+    ndcX: number,
+    ndcY: number,
+    dx: number,
+    dy: number
+  ): number | null {
+    if (!this.axisOrigin || !this.axisDir) return null;
+    const ray = ctx.viewport.cameraController.rayFromNDC(ndcX, ndcY);
+    const toCamera = scale3(normalize3(ray.dir), -1);
+    const radial = normalize3(sub3(toCamera, scale3(this.axisDir, dot3(toCamera, this.axisDir))));
+    if (len3(radial) < 0.5) return null;
+
+    const radius = Math.max(this.referenceRadius, 1e-3);
+    const near = add3(this.axisOrigin, scale3(radial, radius));
+    const step = 0.01;
+    const moved = rotatePointAroundAxis(near, this.axisOrigin, this.axisDir, step);
+    const w = ctx.viewport.container.clientWidth;
+    const h = ctx.viewport.container.clientHeight;
+    const project = ctx.viewport.cameraController.createScreenProjector(w, h);
+    const s0: ScreenPoint = { x: 0, y: 0, visible: false };
+    const s1: ScreenPoint = { x: 0, y: 0, visible: false };
+    project(near, s0);
+    project(moved, s1);
+    if (!s0.visible || !s1.visible) return null;
+
+    // Velocidad en pantalla (px por radián) del punto cercano al girar.
+    const vx = (s1.x - s0.x) / step;
+    const vy = (s1.y - s0.y) / step;
+    const speed = Math.hypot(vx, vy);
+    if (speed < 1e-6) return null;
+    const along = (dx * vx + dy * vy) / speed;
+    return ((along / Math.max(speed, MIN_SCREEN_SPEED)) * 180) / Math.PI;
+  }
+
   private wrapDelta(delta: number): number {
     while (delta > 180) delta -= 360;
     while (delta < -180) delta += 360;
@@ -329,7 +396,11 @@ export class RevolveTool implements ModelingTool {
     // arrastre mantiene el ángulo por defecto de 360°.
     this.angleDragging = true;
     this.angleDragMoved = false;
-    this.angleDragLast = this.cursorAngleDeg(ctx, ndcX, ndcY);
+    this.angleRaw = this.angleDeg;
+    this.dragLastPlaneAngle = this.planeAngleUsable(ctx, ndcX, ndcY)
+      ? this.cursorAngleDeg(ctx, ndcX, ndcY)
+      : null;
+    this.dragLastScreen = this.screenPos(ctx, e);
     this.dragPointerId = e.pointerId;
     try {
       ctx.viewport.renderer.domElement.setPointerCapture(e.pointerId);
@@ -372,21 +443,41 @@ export class RevolveTool implements ModelingTool {
       }
     } else if (this.stage === 'angle' && this.axisDir) {
       if (this.angleDragging) {
-        const next = this.cursorAngleDeg(ctx, ndcX, ndcY);
-        if (next !== null) {
-          if (this.angleDragLast === null) {
-            this.angleDragLast = next;
-          } else {
-            const delta = this.wrapDelta(next - this.angleDragLast);
-            this.angleDragLast = next;
-            if (!this.angleDragMoved) {
-              this.angleDragMoved = true;
-              this.angleDeg = 0;
-            }
-            let value = this.angleDeg + delta;
-            if (e.shiftKey) value = Math.round(value / 15) * 15;
-            this.angleDeg = Math.max(-360, Math.min(360, value));
+        // Con el plano de giro bien visible se usa el ángulo real del cursor
+        // alrededor del eje; si se ve de canto, el desplazamiento en pantalla.
+        // Ambos aportan incrementos, así que se puede pasar de uno a otro.
+        const pos = this.screenPos(ctx, e);
+        let delta: number | null = null;
+        if (this.planeAngleUsable(ctx, ndcX, ndcY)) {
+          const next = this.cursorAngleDeg(ctx, ndcX, ndcY);
+          if (next !== null && this.dragLastPlaneAngle !== null) {
+            delta = this.wrapDelta(next - this.dragLastPlaneAngle);
           }
+          this.dragLastPlaneAngle = next;
+        } else {
+          this.dragLastPlaneAngle = null;
+          if (this.dragLastScreen) {
+            delta = this.screenDeltaAngleDeg(
+              ctx,
+              ndcX,
+              ndcY,
+              pos.x - this.dragLastScreen.x,
+              pos.y - this.dragLastScreen.y
+            );
+          }
+        }
+        this.dragLastScreen = pos;
+
+        if (delta !== null && delta !== 0) {
+          if (!this.angleDragMoved) {
+            this.angleDragMoved = true;
+            this.angleRaw = 0;
+          }
+          this.angleRaw = Math.max(-360, Math.min(360, this.angleRaw + delta));
+        }
+        if (this.angleDragMoved) {
+          const snapped = e.shiftKey ? Math.round(this.angleRaw / 15) * 15 : this.angleRaw;
+          this.angleDeg = Math.max(-360, Math.min(360, snapped));
         }
       }
       if (this.axisOrigin) this.addAxisLine(overlay, this.axisOrigin, this.axisDir, true);
@@ -400,7 +491,8 @@ export class RevolveTool implements ModelingTool {
   onPointerUp(ctx: ToolContext, e: PointerEvent): void {
     if (!this.angleDragging) return;
     this.angleDragging = false;
-    this.angleDragLast = null;
+    this.dragLastPlaneAngle = null;
+    this.dragLastScreen = null;
     if (this.dragPointerId === null) this.dragPointerId = e.pointerId;
     this.releasePointerCapture(ctx);
     if (!this.angleDragMoved || Math.abs(this.angleDeg) < 3) {
