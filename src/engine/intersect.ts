@@ -344,6 +344,24 @@ function clipSegmentToFace(a: Vec3, b: Vec3, face: FaceSnapshot): Segment[] {
   return result;
 }
 
+/**
+ * El tramo ya es un borde de la cara: sus dos extremos son vértices de la cara y su punto medio
+ * cae sobre el contorno. En mallas (caras vecinas que comparten aristas) casi todos los tramos son
+ * así; añadirlos no cambia nada y obligaría a recalcular la división de cada cara.
+ */
+function segmentIsFaceBoundary(face: FaceSnapshot, segment: Segment): boolean {
+  const tol = EPS * 10;
+  const rings = [face.outer, ...face.holes];
+  const isVertex = (p: Vec3) => rings.some((ring) => ring.some((q) => dist3(p, q) <= tol));
+  if (!isVertex(segment.a) || !isVertex(segment.b)) return false;
+  const { origin, u, v } = face.basis;
+  const mid2D = projectTo2D(scale3(add3(segment.a, segment.b), 0.5), origin, u, v);
+  return (
+    pointOnPolygonBoundary2D(mid2D, face.outer2D, tol) ||
+    face.holes2D.some((hole) => pointOnPolygonBoundary2D(mid2D, hole, tol))
+  );
+}
+
 function quantizedPointKey(p: Vec3): string {
   const q = (value: number) => Math.round(value * 10000);
   return `${q(p.x)},${q(p.y)},${q(p.z)}`;
@@ -368,10 +386,47 @@ function loopsEqual(a: Face, extracted: { outerLoop: string[]; holes: string[][]
  * Divide una cara usando las aristas del mismo contexto (objeto) que caen dentro de ella.
  * No toca caras coplanares vecinas: extrae los ciclos mínimos sólo de la región de `faceId`.
  */
+/**
+ * Aristas y vértices del contexto `groupId` que pueden tocar los tramos de una cara: las de su
+ * contorno y las que caen en su volumen envolvente. Una sola pasada por el modelo; después
+ * `addEdge` y la división de la cara trabajan sólo con este conjunto local.
+ */
+function collectNearbyEntities(
+  model: BRepModel,
+  face: Face,
+  groupId: string | null,
+  edgeContext: (edgeId: string) => string | null
+): { edgeIds: Set<string>; vertexIds: Set<string> } {
+  const loopVerts = new Set<string>([face.outerLoop, ...face.holes].flat());
+  const points = Array.from(loopVerts, (id) => model.vertices.get(id)?.p).filter(Boolean) as Vec3[];
+  const box = bboxOf(points);
+  const tol = EPS * 10;
+  const inBox = (p: Vec3) =>
+    p.x >= box.min.x - tol && p.x <= box.max.x + tol &&
+    p.y >= box.min.y - tol && p.y <= box.max.y + tol &&
+    p.z >= box.min.z - tol && p.z <= box.max.z + tol;
+  const edgeIds = new Set<string>();
+  const vertexIds = new Set<string>(loopVerts);
+  for (const edge of model.edges.values()) {
+    const boundary = loopVerts.has(edge.v1) && loopVerts.has(edge.v2);
+    if (!boundary) {
+      const p1 = model.vertices.get(edge.v1)?.p;
+      const p2 = model.vertices.get(edge.v2)?.p;
+      if (!p1 || !p2 || !inBox(p1) || !inBox(p2)) continue;
+      if (edgeContext(edge.id) !== groupId) continue;
+    }
+    edgeIds.add(edge.id);
+    vertexIds.add(edge.v1);
+    vertexIds.add(edge.v2);
+  }
+  return { edgeIds, vertexIds };
+}
+
 function splitFaceWithContextEdges(
   model: BRepModel,
   faceId: string,
-  groupId: string | null
+  groupId: string | null,
+  candidateEdgeIds: Set<string>
 ): boolean {
   const face = model.faces.get(faceId);
   if (!face) return false;
@@ -396,6 +451,20 @@ function splitFaceWithContextEdges(
   const edgeInputs: { id: string; v1: string; v2: string }[] = [];
   const usedEdgeIds = new Set<string>();
 
+  // Aristas del contorno (por par de vértices) y candidatas interiores, del conjunto local.
+  const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const boundaryEdgeByKey = new Map<string, string>();
+  const interiorCandidates: { id: string; v1: string; v2: string; p1: Vec3; p2: Vec3 }[] = [];
+  for (const id of candidateEdgeIds) {
+    const edge = model.edges.get(id);
+    if (!edge) continue;
+    const p1 = model.vertices.get(edge.v1)?.p;
+    const p2 = model.vertices.get(edge.v2)?.p;
+    if (!p1 || !p2) continue;
+    boundaryEdgeByKey.set(pairKey(edge.v1, edge.v2), edge.id);
+    interiorCandidates.push({ id: edge.id, v1: edge.v1, v2: edge.v2, p1, p2 });
+  }
+
   const registerEdge = (v1: string, v2: string, edgeId?: string) => {
     if (v1 === v2) return;
     const p1 = model.vertices.get(v1)?.p;
@@ -403,7 +472,7 @@ function splitFaceWithContextEdges(
     if (!p1 || !p2) return;
     vertices2D.set(v1, projectTo2D(p1, basis.origin, basis.u, basis.v));
     vertices2D.set(v2, projectTo2D(p2, basis.origin, basis.u, basis.v));
-    let id = edgeId;
+    let id = edgeId ?? boundaryEdgeByKey.get(pairKey(v1, v2));
     if (!id) {
       let edge = model.findEdgeBetween(v1, v2);
       if (!edge) {
@@ -429,16 +498,12 @@ function splitFaceWithContextEdges(
   for (const hole of face.holes) registerLoop(hole);
 
   // Aristas del mismo contexto que caen estrictamente dentro de la región de la cara.
-  const contexts = edgeGroupMap(model);
   const boundaryOnHole = (p: Vec2) =>
     pointOnPolygonBoundary2D(p, outer2D) || holes2D.some((hole) => pointOnPolygonBoundary2D(p, hole));
 
-  for (const edge of model.edges.values()) {
+  for (const edge of interiorCandidates) {
     if (usedEdgeIds.has(edge.id)) continue;
-    if ((contexts.get(edge.id) ?? null) !== groupId) continue;
-    const p1 = model.vertices.get(edge.v1)?.p;
-    const p2 = model.vertices.get(edge.v2)?.p;
-    if (!p1 || !p2) continue;
+    const { p1, p2 } = edge;
     if (
       Math.abs(signedDistToPlane(p1, plane)) > EPS * 10 ||
       Math.abs(signedDistToPlane(p2, plane)) > EPS * 10
@@ -550,7 +615,8 @@ export function intersectFaces(
   const segmentKeys = new Map<string, Set<string>>();
   const addSegment = (faceId: string, segment: Segment) => {
     if (dist3(segment.a, segment.b) <= EPS * 2) return;
-    if (!byId.has(faceId)) return;
+    const snapshot = byId.get(faceId);
+    if (!snapshot || segmentIsFaceBoundary(snapshot, segment)) return;
     const key = segmentKey(segment.a, segment.b);
     let keys = segmentKeys.get(faceId);
     if (!keys) {
@@ -609,13 +675,29 @@ export function intersectFaces(
   const initialFaceCount = model.faces.size;
   let splitFaces = 0;
 
+  // Contexto de cada arista: el mapa se calcula una vez y las aristas nuevas se anotan al
+  // crearlas; sólo las que aparezcan por otra vía (divisiones) se buscan en los grupos.
+  const edgeContexts = edgeGroupMap(model);
+  const edgeContext = (edgeId: string): string | null => {
+    let context = edgeContexts.get(edgeId);
+    if (context === undefined) {
+      context = model.getEdgeGroupId(edgeId);
+      edgeContexts.set(edgeId, context);
+    }
+    return context;
+  };
+
   for (const [faceId, segments] of segmentsByFace.entries()) {
     if (!model.faces.has(faceId)) continue;
     const groupId = groups.get(faceId) ?? null;
+    const nearby = collectNearbyEntities(model, model.faces.get(faceId)!, groupId, edgeContext);
     for (const segment of segments) {
-      model.addEdge(segment.a, segment.b, { autoFace: false, contextGroupId: groupId });
+      model.addEdge(segment.a, segment.b, { autoFace: false, contextGroupId: groupId, nearby });
     }
-    if (splitFaceWithContextEdges(model, faceId, groupId)) splitFaces++;
+    for (const id of nearby.edgeIds) {
+      if (!edgeContexts.has(id)) edgeContexts.set(id, groupId);
+    }
+    if (splitFaceWithContextEdges(model, faceId, groupId, nearby.edgeIds)) splitFaces++;
   }
 
   model.pruneGroups();

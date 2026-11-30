@@ -341,10 +341,8 @@ export class BRepModel {
 
     // Las aristas divididas siguen perteneciendo al mismo objeto que la original.
     for (const group of this.groups.values()) {
-      if (!group.edgeIds.includes(edgeId)) continue;
-      group.edgeIds = group.edgeIds.filter((id) => id !== edgeId);
-      if (!group.edgeIds.includes(e1.id)) group.edgeIds.push(e1.id);
-      if (!group.edgeIds.includes(e2.id)) group.edgeIds.push(e2.id);
+      const index = group.edgeIds.indexOf(edgeId);
+      if (index >= 0) group.edgeIds.splice(index, 1, e1.id, e2.id);
     }
 
     // Insert splitVId into any face loops referencing (edge.v1 -> edge.v2) or (edge.v2 -> edge.v1)
@@ -386,25 +384,62 @@ export class BRepModel {
       smooth?: boolean;
       /** Contexto (objeto/grupo o `null` para geometría suelta) de los vértices y aristas nuevas. */
       contextGroupId?: string | null;
+      /**
+       * Aristas y vértices (todos del contexto `contextGroupId`) que la nueva arista puede tocar.
+       * Si se indica, sólo se buscan cortes y vértices entre ellos en vez de en todo el modelo, y
+       * los conjuntos se actualizan con lo creado o dividido. Lo usa Intersecar caras.
+       */
+      nearby?: { edgeIds: Set<string>; vertexIds: Set<string> };
     } = {}
   ): Edge[] {
     if (equals3(p1, p2, EPS)) return [];
     const autoFace = options.autoFace !== false;
     const contextGroupId = options.contextGroupId ?? null;
-    const edgeGroupMap = this.groups.size > 0 ? this.buildEdgeGroupMap() : null;
+    const nearby = options.nearby;
+    const edgeGroupMap = !nearby && this.groups.size > 0 ? this.buildEdgeGroupMap() : null;
     const edgeContext = (edgeId: string): string | null =>
-      edgeGroupMap ? (edgeGroupMap.get(edgeId) ?? null) : null;
+      edgeGroupMap ? (edgeGroupMap.get(edgeId) ?? null) : contextGroupId;
 
-    const vStart = this.getOrCreateVertex(p1, EPS, contextGroupId);
-    const vEnd = this.getOrCreateVertex(p2, EPS, contextGroupId);
+    const nearbyVertex = (p: Vec3): Vertex => {
+      for (const id of nearby!.vertexIds) {
+        const v = this.vertices.get(id);
+        if (v && equals3(v.p, p, EPS)) return v;
+      }
+      const v = this.createVertex(p);
+      nearby!.vertexIds.add(v.id);
+      return v;
+    };
+    const vertexAt = (p: Vec3): Vertex =>
+      nearby ? nearbyVertex(p) : this.getOrCreateVertex(p, EPS, contextGroupId);
+    const splitEdge = (edgeId: string, vId: string) => {
+      const parts = this.splitEdgeAtVertex(edgeId, vId);
+      if (parts && nearby) {
+        nearby.edgeIds.delete(edgeId);
+        nearby.edgeIds.add(parts[0].id);
+        nearby.edgeIds.add(parts[1].id);
+      }
+    };
+
+    const vStart = vertexAt(p1);
+    const vEnd = vertexAt(p2);
     if (vStart.id === vEnd.id) return [];
 
     // 1. Check if vStart or vEnd lie strictly inside any existing edges -> split those edges
-    this.splitExistingEdgesAtVertex(vStart.id, contextGroupId, edgeContext);
-    this.splitExistingEdgesAtVertex(vEnd.id, contextGroupId, edgeContext);
+    for (const vId of [vStart.id, vEnd.id]) {
+      const v = this.vertices.get(vId)!;
+      for (const eId of Array.from(nearby ? nearby.edgeIds : this.edges.keys())) {
+        const e = this.edges.get(eId);
+        if (!e || e.v1 === vId || e.v2 === vId) continue;
+        if (edgeContext(eId) !== contextGroupId) continue;
+        const ep1 = this.vertices.get(e.v1)?.p;
+        const ep2 = this.vertices.get(e.v2)?.p;
+        if (!ep1 || !ep2) continue;
+        if (pointOnSegmentStrict(v.p, ep1, ep2, EPS).on) splitEdge(eId, vId);
+      }
+    }
 
     // 2. Find intersections between segment (vStart, vEnd) and existing edges
-    const existingEdgeIds = Array.from(this.edges.keys());
+    const existingEdgeIds = Array.from(nearby ? nearby.edgeIds : this.edges.keys());
     for (const eId of existingEdgeIds) {
       const e = this.edges.get(eId);
       if (!e) continue;
@@ -417,20 +452,23 @@ export class BRepModel {
       if (!ep1 || !ep2) continue;
       const hit = segmentSegmentIntersect3D(vStart.p, vEnd.p, ep1, ep2, EPS);
       if (hit) {
-        const hitV = this.getOrCreateVertex(hit.point, EPS, contextGroupId);
+        const hitV = vertexAt(hit.point);
         if (hitV.id !== e.v1 && hitV.id !== e.v2) {
-          this.splitEdgeAtVertex(e.id, hitV.id);
+          splitEdge(e.id, hitV.id);
         }
       }
     }
 
     // 3. Collect all existing vertices lying strictly on segment (vStart.p, vEnd.p)
-    const vertGroupMap = this.groups.size > 0 ? this.buildVertexGroupMap() : null;
+    const vertGroupMap = !nearby && this.groups.size > 0 ? this.buildVertexGroupMap() : null;
     const segVerts: { id: string; t: number }[] = [
       { id: vStart.id, t: 0 },
       { id: vEnd.id, t: 1 },
     ];
-    for (const v of this.vertices.values()) {
+    const segmentCandidates = nearby
+      ? Array.from(nearby.vertexIds, (id) => this.vertices.get(id)).filter((v): v is Vertex => Boolean(v))
+      : this.vertices.values();
+    for (const v of segmentCandidates) {
       if (v.id === vStart.id || v.id === vEnd.id) continue;
       if (vertGroupMap && (vertGroupMap.get(v.id) ?? null) !== contextGroupId) continue;
       const check = pointOnSegmentStrict(v.p, vStart.p, vEnd.p, EPS);
@@ -455,7 +493,7 @@ export class BRepModel {
       const a = orderedIds[i];
       const b = orderedIds[i + 1];
       if (a === b) continue;
-      const existing = this.findEdgeBetween(a, b);
+      const existing = nearby ? this.findNearbyEdge(nearby.edgeIds, a, b) : this.findEdgeBetween(a, b);
       if (existing) {
         createdOrTouched.push(existing);
       } else {
@@ -467,6 +505,7 @@ export class BRepModel {
           smooth: options.smooth,
         };
         this.edges.set(edge.id, edge);
+        nearby?.edgeIds.add(edge.id);
         createdOrTouched.push(edge);
         newlyCreatedIds.push(edge.id);
       }
@@ -488,26 +527,12 @@ export class BRepModel {
     return createdOrTouched;
   }
 
-  private splitExistingEdgesAtVertex(
-    vId: string,
-    contextGroupId: string | null,
-    edgeContext: (edgeId: string) => string | null
-  ): void {
-    const v = this.vertices.get(vId);
-    if (!v) return;
-    const edgeIds = Array.from(this.edges.keys());
-    for (const eId of edgeIds) {
-      const e = this.edges.get(eId);
-      if (!e || e.v1 === vId || e.v2 === vId) continue;
-      if (edgeContext(eId) !== contextGroupId) continue;
-      const p1 = this.vertices.get(e.v1)?.p;
-      const p2 = this.vertices.get(e.v2)?.p;
-      if (!p1 || !p2) continue;
-      const check = pointOnSegmentStrict(v.p, p1, p2, EPS);
-      if (check.on) {
-        this.splitEdgeAtVertex(eId, vId);
-      }
+  private findNearbyEdge(edgeIds: Set<string>, a: string, b: string): Edge | null {
+    for (const id of edgeIds) {
+      const e = this.edges.get(id);
+      if (e && ((e.v1 === a && e.v2 === b) || (e.v1 === b && e.v2 === a))) return e;
     }
+    return null;
   }
 
   /**
