@@ -106,14 +106,16 @@ export const App: React.FC = () => {
         const type = parsed.type;
         const validType =
           type === 'loosePin' || type === 'dowel' || type === 'rect' || type === 'dovetail';
-        const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+        const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
         if (
           validType &&
           positive(parsed.size) &&
           positive(parsed.depth) &&
           positive(parsed.clearance) &&
           positive(parsed.chamfer) &&
-          positive(parsed.segments)
+          typeof parsed.segments === 'number' &&
+          Number.isFinite(parsed.segments) &&
+          parsed.segments >= 3
         ) {
           return { ...DEFAULT_JOINT_SETTINGS, ...parsed, type };
         }

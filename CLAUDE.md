@@ -293,7 +293,10 @@ los objetos resultado y la herramienta queda lista para otra unión con las mism
 Rendimiento medido en el motor: una malla cerrada de 1.200 triángulos se corta por plano en
 ~0,4 s y una de 4.800 triángulos en ~8 s; las booleanas con mallas muy teseladas (decenas de
 miles de triángulos) pueden tardar minutos, así que conviene simplificar o agrupar por zonas antes
-de cortar o unir.
+de cortar o unir. La prueba de flujo corta una caja, aplica los cuatro tipos sobre las dos mitades
+y exporta STL válidos (201, 72, 72 y 340 triángulos respectivamente, incluida la clavija suelta
+con tres objetos). En la vista previa se comprobaron la activación de la herramienta, el panel de
+medidas, la selección de la cara A y la validación del contacto.
 
 ## Herramientas interactivas
 

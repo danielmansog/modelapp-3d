@@ -157,6 +157,23 @@ function maxRadiusAtDepth(
   return radius;
 }
 
+function maxAbsUAtDepth(
+  contact: JointContact,
+  polygons: Vec3[][],
+  wTarget: number
+): number {
+  let width = 0;
+  for (const loop of polygons) {
+    for (const p of loop) {
+      const local = localCoords(contact, p);
+      if (Math.abs(local.w - wTarget) < 1e-6) {
+        width = Math.max(width, Math.abs(local.u));
+      }
+    }
+  }
+  return width;
+}
+
 describe('Uniones entre piezas', () => {
   it('encuentra el contacto entre dos caras enfrentadas y mide la separación', () => {
     const scene = makeScene(0);
@@ -246,6 +263,24 @@ describe('Uniones entre piezas', () => {
       );
       const expected = options.size / 2 + clearance;
       expect(Math.abs(radius - expected)).toBeLessThan(1e-4);
+    }
+  });
+
+  it('mide la holgura de fondo en los cuatro tipos de encaje', () => {
+    const scene = makeScene(0);
+    const clearance = 0.0002;
+    for (const type of types) {
+      const options = { ...BASE_OPTIONS, type, clearance, chamfer: 0 };
+      const geometry = generateJointGeometry(scene.contact, options)!;
+      const w = scene.contact.separation + options.depth;
+      const radial = type === 'dowel' || type === 'loosePin';
+      const maleExtent = radial
+        ? maxRadiusAtDepth(scene.contact, geometry.male, w)
+        : maxAbsUAtDepth(scene.contact, geometry.male, w);
+      const femaleExtent = radial
+        ? maxRadiusAtDepth(scene.contact, geometry.female, w)
+        : maxAbsUAtDepth(scene.contact, geometry.female, w);
+      expect(femaleExtent - maleExtent).toBeCloseTo(clearance, 5);
     }
   });
 
