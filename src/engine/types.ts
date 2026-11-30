@@ -157,6 +157,8 @@ export type InferenceType =
   | 'midpoint'
   | 'intersection'
   | 'on_edge'
+  | 'edge_extension'
+  | 'guide_extension'
   | 'on_face'
   | 'guide'
   | 'axis_x'

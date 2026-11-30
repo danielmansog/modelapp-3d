@@ -55,6 +55,11 @@ function inferAt(model: BRepModel, sx: number, sy: number) {
   return runInference(ndcX, ndcY, W, H, camera, model);
 }
 
+function inferFromAnchorAt(model: BRepModel, sx: number, sy: number, anchor: { x: number; y: number; z: number }) {
+  const { ndcX, ndcY } = ndcFromScreen(sx, sy);
+  return runInference(ndcX, ndcY, W, H, camera, model, { anchor });
+}
+
 describe('Inferencias sobre una cara vertical (plano verde-azul)', () => {
   it('un enganche al vértice conserva la normal de la cara', () => {
     const model = verticalFaceModel();
@@ -79,5 +84,53 @@ describe('Inferencias sobre una cara vertical (plano verde-azul)', () => {
     const inf = inferAt(model, 70, 30);
     expect(inf.type).toBe('on_face');
     expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+
+  it('al dibujar desde un vértice engancha la continuación de una arista aunque esté sobre la cara', () => {
+    const model = verticalFaceModel();
+    const center = model.getOrCreateVertex({ x: 0, y: 0, z: 0 });
+    const corner = model.getOrCreateVertex({ x: 0, y: 2, z: 2 });
+    model.ensureEdgeBetween(center.id, corner.id);
+
+    // (0,-1,-1) está al otro lado del anclaje, sobre la cara y sobre la
+    // prolongación de la arista diagonal (0,0,0)-(0,2,2).
+    const inf = inferFromAnchorAt(model, 30, 70, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('edge_extension');
+    expect(inf.label).toBe('Continuación de arista');
+    expect(inf.point.y).toBeCloseTo(-1, 6);
+    expect(inf.point.z).toBeCloseTo(-1, 6);
+    expect(inf.axisOrigin).toEqual({ x: 0, y: 0, z: 0 });
+    expect(inf.axisDir!.y).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(inf.axisDir!.z).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(dot3(inf.normal!, { x: 1, y: 0, z: 0 })).toBeCloseTo(1, 6);
+  });
+
+  it('engancha la continuación de una arista en espacio libre, sin cara bajo el cursor', () => {
+    const model = new BRepModel();
+    const start = model.createVertex({ x: 0, y: 0, z: 0 });
+    const end = model.createVertex({ x: 0, y: 2, z: 2 });
+    model.ensureEdgeBetween(start.id, end.id);
+
+    const inf = inferFromAnchorAt(model, 30, 70, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('edge_extension');
+    expect(inf.point.y).toBeCloseTo(-1, 6);
+    expect(inf.point.z).toBeCloseTo(-1, 6);
+    expect(inf.axisOrigin).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it('también ofrece la continuación de una guía finita que termina en el anclaje', () => {
+    const model = verticalFaceModel();
+    model.addGuide(
+      { x: 0, y: 2, z: 2 },
+      { x: 0, y: -Math.SQRT1_2, z: -Math.SQRT1_2 },
+      { x: 0, y: 0, z: 0 }
+    );
+
+    const inf = inferFromAnchorAt(model, 30, 70, { x: 0, y: 0, z: 0 });
+    expect(inf.type).toBe('guide_extension');
+    expect(inf.label).toBe('Continuación de guía');
+    expect(inf.point.y).toBeCloseTo(-1, 6);
+    expect(inf.point.z).toBeCloseTo(-1, 6);
+    expect(inf.axisOrigin).toEqual({ x: 0, y: 0, z: 0 });
   });
 });

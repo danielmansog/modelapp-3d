@@ -2,7 +2,6 @@ import { BRepModel } from './model';
 import { AxisLock, Face, InferenceResult, Plane, Vec2, Vec3 } from './types';
 import {
   add3,
-  closestPointOnSegment3D,
   closestRayToSegment,
   cross3,
   dist3,
@@ -12,6 +11,7 @@ import {
   normalize3,
   planeBasis,
   pointInFace2D,
+  pointOnSegmentStrict,
   projectTo2D,
   rayPlaneIntersect,
   scale3,
@@ -32,6 +32,136 @@ export interface InferenceOptions {
 }
 
 const SNAP_RADIUS_PX = 12;
+/** Tolerancia 3D para considerar que una arista o guía pasa por el anclaje. */
+const ANCHOR_LINE_TOL = 1e-4;
+
+/**
+ * Dirección clave que parte del anclaje: los ejes del mundo, la prolongación de una
+ * arista que termina ahí o la de una guía (de regla) que termina o pasa por ahí.
+ */
+interface AnchorDirection {
+  dir: Vec3;
+  type: 'edge_extension' | 'guide_extension' | 'axis_x' | 'axis_y' | 'axis_z';
+  label: string;
+  color: string;
+  entityId?: string;
+  edgeId?: string;
+}
+
+function axisDirections(): AnchorDirection[] {
+  return [
+    { dir: { x: 1, y: 0, z: 0 }, type: 'axis_x', label: 'En el eje rojo', color: '#DC2626' },
+    { dir: { x: 0, y: 1, z: 0 }, type: 'axis_y', label: 'En el eje verde', color: '#16A34A' },
+    { dir: { x: 0, y: 0, z: 1 }, type: 'axis_z', label: 'En el eje azul', color: '#2563EB' },
+  ];
+}
+
+/**
+ * Líneas que terminan en el anclaje (o pasan por él): la dirección de cada arista
+ * incidente y de cada guía se ofrece como prolongación recta. Así, al empezar una línea
+ * desde un vértice, se puede seguir la continuidad de las aristas y guías que llegan a él.
+ */
+function collectAnchorDirections(model: BRepModel, anchor: Vec3): AnchorDirection[] {
+  const out: AnchorDirection[] = [];
+  const touches = (p: Vec3) => dist3(anchor, p) <= ANCHOR_LINE_TOL;
+
+  for (const edge of model.edges.values()) {
+    const p1 = model.vertices.get(edge.v1)?.p;
+    const p2 = model.vertices.get(edge.v2)?.p;
+    if (!p1 || !p2) continue;
+    const onLine =
+      touches(p1) || touches(p2) || pointOnSegmentStrict(anchor, p1, p2, ANCHOR_LINE_TOL).on;
+    if (!onLine) continue;
+    const delta = sub3(p2, p1);
+    if (len3(delta) < 1e-6) continue;
+    out.push({
+      dir: normalize3(delta),
+      type: 'edge_extension',
+      label: 'Continuación de arista',
+      color: '#EF4444',
+      entityId: edge.id,
+      edgeId: edge.id,
+    });
+  }
+
+  for (const guide of model.guides.values()) {
+    const end = guide.finiteEnd;
+    const delta = end ? sub3(end, guide.origin) : guide.dir;
+    if (len3(delta) < 1e-6) continue;
+    const dir = normalize3(delta);
+    let onLine: boolean;
+    if (end) {
+      onLine =
+        touches(guide.origin) ||
+        touches(end) ||
+        pointOnSegmentStrict(anchor, guide.origin, end, ANCHOR_LINE_TOL).on;
+    } else {
+      const rel = sub3(anchor, guide.origin);
+      const proj = add3(guide.origin, scale3(dir, dot3(rel, dir)));
+      onLine = dist3(anchor, proj) <= ANCHOR_LINE_TOL;
+    }
+    if (!onLine) continue;
+    out.push({
+      dir,
+      type: 'guide_extension',
+      label: 'Continuación de guía',
+      color: '#525252',
+      entityId: guide.id,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Engancha un punto (sobre una cara o el plano de dibujo) a la línea clave del anclaje
+ * que pase más cerca en pantalla. Los ejes conservan su nombre y prioridad; las
+ * prolongaciones de aristas y guías usan el mismo radio de enganche que los puntos medios.
+ */
+function checkAnchorSnapFromPoint(
+  pt: Vec3,
+  anchor: Vec3,
+  anchorDirections: AnchorDirection[],
+  camera: CameraProjectionAdapter,
+  w: number,
+  h: number
+): InferenceResult | null {
+  const delta = sub3(pt, anchor);
+  if (len3(delta) < 1e-4) return null;
+
+  const sPt = camera.projectToScreen(pt, w, h);
+  if (!sPt.visible) return null;
+
+  const candidates: { candidate: AnchorDirection; maxPx: number }[] = [
+    ...axisDirections().map((candidate) => ({ candidate, maxPx: 10 })),
+    ...anchorDirections.map((candidate) => ({ candidate, maxPx: SNAP_RADIUS_PX })),
+  ];
+
+  let best: { point: Vec3; candidate: AnchorDirection; px: number } | null = null;
+  for (const { candidate, maxPx } of candidates) {
+    const t = dot3(delta, candidate.dir);
+    const proj = add3(anchor, scale3(candidate.dir, t));
+    const sProj = camera.projectToScreen(proj, w, h);
+    if (!sProj.visible) continue;
+    const px = Math.hypot(sProj.x - sPt.x, sProj.y - sPt.y);
+    if (px <= maxPx && (!best || px < best.px)) {
+      best = { point: proj, candidate, px };
+    }
+  }
+  if (!best) return null;
+
+  const result: InferenceResult = {
+    point: best.point,
+    type: best.candidate.type,
+    label: best.candidate.label,
+    color: best.candidate.color,
+    axisOrigin: anchor,
+    axisDir: best.candidate.dir,
+  };
+  if (best.candidate.entityId) result.entityId = best.candidate.entityId;
+  if (best.candidate.edgeId) result.edgeId = best.candidate.edgeId;
+  return result;
+}
 
 export function runInference(
   ndcX: number,
@@ -110,6 +240,13 @@ export function runInference(
           : { x: 0, y: 0, z: 1 };
     const t = dot3(sub3(candidate, options.anchor), axisDir);
     return add3(options.anchor, scale3(axisDir, t));
+  };
+
+  // Solo se calculan si de verdad hace falta enganchar a una línea del anclaje.
+  let anchorDirectionsCache: AnchorDirection[] | null = null;
+  const getAnchorDirections = (): AnchorDirection[] => {
+    if (!options.anchor) return [];
+    return (anchorDirectionsCache ??= collectAnchorDirections(model, options.anchor));
   };
 
   // 1. Check Origin (0,0,0)
@@ -348,10 +485,17 @@ export function runInference(
   // 6. Check On Face (ray-plane intersection + 2D point-in-face)
   const faceHit = getFaceUnderRay();
   if (faceHit) {
-    // Check axis inference relative to anchor even when hovering on a face
+    // Check axis / line extension inference relative to anchor even when hovering on a face
     if (options.anchor) {
-      const axisInf = checkAxisSnapFromPoint(faceHit.point, options.anchor, camera, viewportW, viewportH);
-      if (axisInf) return { ...axisInf, normal: faceHit.normal };
+      const anchorInf = checkAnchorSnapFromPoint(
+        faceHit.point,
+        options.anchor,
+        getAnchorDirections(),
+        camera,
+        viewportW,
+        viewportH
+      );
+      if (anchorInf) return { ...anchorInf, normal: faceHit.normal };
     }
     return {
       point: faceHit.point,
@@ -388,6 +532,30 @@ export function runInference(
         axisDir: bestAxis.dir,
         normal: getFaceUnderRay()?.normal,
       };
+    }
+
+    // Continuación de aristas y guías que llegan al anclaje (en espacio libre).
+    let bestContinuation: { pt: Vec3; candidate: AnchorDirection; px: number } | null = null;
+    for (const candidate of getAnchorDirections()) {
+      const pt = projectRayOntoLine(ray.origin, ray.dir, options.anchor, candidate.dir);
+      const px = screenDist(pt);
+      if (px <= SNAP_RADIUS_PX && (!bestContinuation || px < bestContinuation.px)) {
+        bestContinuation = { pt, candidate, px };
+      }
+    }
+    if (bestContinuation) {
+      const result: InferenceResult = {
+        point: bestContinuation.pt,
+        type: bestContinuation.candidate.type,
+        label: bestContinuation.candidate.label,
+        color: bestContinuation.candidate.color,
+        axisOrigin: options.anchor,
+        axisDir: bestContinuation.candidate.dir,
+        normal: getFaceUnderRay()?.normal,
+      };
+      if (bestContinuation.candidate.entityId) result.entityId = bestContinuation.candidate.entityId;
+      if (bestContinuation.candidate.edgeId) result.edgeId = bestContinuation.candidate.edgeId;
+      return result;
     }
 
     // Check perpendicular / parallel to referenceDir (Magenta inference)
@@ -451,8 +619,15 @@ export function runInference(
   const hit = rayPlaneIntersect(ray.origin, ray.dir, targetPlane);
   if (hit && hit.t < 2000) {
     if (options.anchor) {
-      const axisInf = checkAxisSnapFromPoint(hit.point, options.anchor, camera, viewportW, viewportH);
-      if (axisInf) return axisInf;
+      const anchorInf = checkAnchorSnapFromPoint(
+        hit.point,
+        options.anchor,
+        getAnchorDirections(),
+        camera,
+        viewportW,
+        viewportH
+      );
+      if (anchorInf) return anchorInf;
     }
     return {
       point: hit.point,
@@ -485,43 +660,6 @@ export function runInference(
     label: '',
     color: '#111111',
   };
-}
-
-function checkAxisSnapFromPoint(
-  pt: Vec3,
-  anchor: Vec3,
-  camera: CameraProjectionAdapter,
-  w: number,
-  h: number
-): InferenceResult | null {
-  const delta = sub3(pt, anchor);
-  if (len3(delta) < 1e-4) return null;
-
-  const sPt = camera.projectToScreen(pt, w, h);
-  if (!sPt.visible) return null;
-
-  const axes: { axis: 'x' | 'y' | 'z'; dir: Vec3; label: string; color: string }[] = [
-    { axis: 'x', dir: { x: 1, y: 0, z: 0 }, label: 'En el eje rojo', color: '#DC2626' },
-    { axis: 'y', dir: { x: 0, y: 1, z: 0 }, label: 'En el eje verde', color: '#16A34A' },
-    { axis: 'z', dir: { x: 0, y: 0, z: 1 }, label: 'En el eje azul', color: '#2563EB' },
-  ];
-
-  for (const a of axes) {
-    const t = dot3(delta, a.dir);
-    const proj = add3(anchor, scale3(a.dir, t));
-    const sProj = camera.projectToScreen(proj, w, h);
-    if (sProj.visible && Math.hypot(sProj.x - sPt.x, sProj.y - sPt.y) <= 10) {
-      return {
-        point: proj,
-        type: `axis_${a.axis}`,
-        label: a.label,
-        color: a.color,
-        axisOrigin: anchor,
-        axisDir: a.dir,
-      };
-    }
-  }
-  return null;
 }
 
 /** Double-sided Möller–Trumbore; returns the ray parameter of the hit, or null. */
