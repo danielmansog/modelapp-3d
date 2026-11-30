@@ -66,12 +66,20 @@ export function computePushPullPreview(
   const sideQuads: [Vec3, Vec3, Vec3, Vec3][] = [];
   const collectQuads = (ring: Vec3[], capRing: Vec3[], onlyStay: boolean, loopIndex: number) => {
     for (let i = 0; i < ring.length; i++) {
-      if (onlyStay && !boundary?.[loopEdgeIndex(boundary, loopIndex, i)]?.stay) continue;
+      if (onlyStay && !wallBoundary?.[loopEdgeIndex(wallBoundary, loopIndex, i)]?.stay) continue;
       const next = (i + 1) % ring.length;
       sideQuads.push([ring[i], ring[next], capRing[next], capRing[i]]);
     }
   };
-  const mixed = !pureSlide && hasStay && hasMove;
+  const wallBoundary = boundary ? promoteNonFollowingEdges(face, boundary) : null;
+  const mixed =
+    !createCopy &&
+    !isFreeStanding &&
+    !pureSlide &&
+    hasStay &&
+    hasMove &&
+    Boolean(wallBoundary) &&
+    sideShellFollowsPush(model, face, wallBoundary!);
   if (!pureSlide) {
     collectQuads(loops.outer, capOuter, mixed, 0);
     for (let i = 0; i < loops.holes.length; i++) {
@@ -234,6 +242,89 @@ function addEntitiesToGroup(
 }
 
 /**
+ * In a partial push the boundary vertices that are not on a coplanar (stay) edge slide along the
+ * face normal and drag their side faces with them. That only keeps the solid's shape when every
+ * other face touching those vertices contains the push direction and every other edge there is
+ * parallel to it (vertical walls for a horizontal cap). A sloped side face, or a coplanar face
+ * touching only at a vertex, would be tilted or bent: in that case the classic extrusion is used.
+ */
+function sideShellFollowsPush(model: BRepModel, face: Face, boundary: BoundaryEdgeInfo[]): boolean {
+  const n = normalize3(face.normal);
+  const stayVerts = new Set<string>();
+  for (const info of boundary) {
+    if (!info.stay) continue;
+    stayVerts.add(info.a);
+    stayVerts.add(info.b);
+  }
+  const movedVerts = new Set<string>();
+  for (const loop of [face.outerLoop, ...face.holes]) {
+    for (const vid of loop) if (!stayVerts.has(vid)) movedVerts.add(vid);
+  }
+  if (movedVerts.size === 0) return true;
+
+  for (const other of model.faces.values()) {
+    if (other.id === face.id) continue;
+    const touches =
+      other.outerLoop.some((vid) => movedVerts.has(vid)) ||
+      other.holes.some((hole) => hole.some((vid) => movedVerts.has(vid)));
+    if (touches && Math.abs(dot3(normalize3(other.normal), n)) > 0.005) return false;
+  }
+
+  const faceEdgeIds = new Set(boundary.map((info) => info.edge.id));
+  for (const vid of movedVerts) {
+    for (const e of model.getEdgesForVertex(vid)) {
+      if (faceEdgeIds.has(e.id)) continue;
+      const p1 = model.vertices.get(e.v1)?.p;
+      const p2 = model.vertices.get(e.v2)?.p;
+      if (!p1 || !p2) continue;
+      const dir = normalize3(sub3(p2, p1));
+      if (len3(dir) < 0.5) continue;
+      if (Math.abs(dot3(dir, n)) < 0.995) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * For a partial push, a boundary edge whose side face does not contain the push direction (a
+ * sloped side, a chamfer…) cannot follow the cap without tilting that face: it is treated like a
+ * coplanar edge and gets its own wall, so the sloped face keeps its plane.
+ */
+function promoteNonFollowingEdges(face: Face, boundary: BoundaryEdgeInfo[]): BoundaryEdgeInfo[] {
+  const n = normalize3(face.normal);
+  return boundary.map((info) => {
+    if (info.stay || info.neighbors.length !== 1) return info;
+    const follows = Math.abs(dot3(normalize3(info.neighbors[0].normal), n)) <= 0.005;
+    return follows ? info : { ...info, stay: true };
+  });
+}
+
+/** Replaces the loop step a→b (or b→a) of a face with a→aCap→bCap→b: the notch of the step. */
+function notchFaceEdge(face: Face, a: string, b: string, aCap: string, bCap: string): boolean {
+  let done = false;
+  const notch = (loop: string[]): string[] => {
+    const out: string[] = [];
+    for (let i = 0; i < loop.length; i++) {
+      const cur = loop[i];
+      const next = loop[(i + 1) % loop.length];
+      out.push(cur);
+      if (done) continue;
+      if (cur === a && next === b) {
+        out.push(aCap, bCap);
+        done = true;
+      } else if (cur === b && next === a) {
+        out.push(bCap, aCap);
+        done = true;
+      }
+    }
+    return out;
+  };
+  face.outerLoop = notch(face.outerLoop);
+  face.holes = face.holes.map(notch);
+  return done;
+}
+
+/**
  * Partial push/pull on a face that has both coplanar neighbours (which stay put) and side faces
  * (which follow the moved boundary). This is the usual "push one half of a split top face":
  * only the edges shared with coplanar faces get a new vertical wall; the outer side faces are
@@ -248,6 +339,8 @@ function executeMixedPushPull(
   boundary: BoundaryEdgeInfo[],
   distance: number
 ): { newFaceId: string | null } | null {
+  boundary = promoteNonFollowingEdges(face, boundary);
+  if (!sideShellFollowsPush(model, face, boundary)) return null;
   const n = cloneV3(face.normal);
   const delta = scale3(n, distance);
   const loops = [face.outerLoop, ...face.holes];
@@ -273,6 +366,7 @@ function executeMixedPushPull(
   }
 
   // For every stay vertex, collect the side faces that follow a moved edge of this face.
+  const notchEdges: { faceId: string; a: string; b: string }[] = [];
   const moveEntriesAtVertex = new Map<
     string,
     { faceId: string; edge: Edge; other: string }[]
@@ -280,8 +374,12 @@ function executeMixedPushPull(
   for (const info of boundary) {
     if (info.stay) continue;
     if (info.neighbors.length !== 1) return null; // non-manifold edge: keep the classic path
-    if (stayVerts.has(info.a) && stayVerts.has(info.b)) return null;
     const neighbor = info.neighbors[0];
+    if (stayVerts.has(info.a) && stayVerts.has(info.b)) {
+      // Both ends keep a wall: the side face gets a notch down to the cap edge.
+      notchEdges.push({ faceId: neighbor.id, a: info.a, b: info.b });
+      continue;
+    }
     const add = (vid: string, other: string) => {
       const list = moveEntriesAtVertex.get(vid) ?? [];
       list.push({ faceId: neighbor.id, edge: info.edge, other });
@@ -337,6 +435,23 @@ function executeMixedPushPull(
     const edgesAtVertex = new Set(entries.map((e) => e.edge.id));
     if (faces.size !== 1 || edgesAtVertex.size !== 1) return null;
     stayPlans.set(vid, { mode: 'insert', edges: [], insert: entries[0] });
+  }
+
+  // Notches: the side face must exist, must not also follow the cap at those vertices, and the
+  // pushed cap must not land on an existing edge there (that case needs a split, not a notch).
+  for (const notch of notchEdges) {
+    if (!model.faces.has(notch.faceId)) return null;
+    for (const vid of [notch.a, notch.b]) {
+      if ((moveEntriesAtVertex.get(vid) ?? []).some((e) => e.faceId === notch.faceId)) return null;
+      const p = model.vertices.get(vid)?.p;
+      const capP = capPosition(vid);
+      if (!p || !capP) return null;
+      for (const e of model.getEdgesForVertex(vid)) {
+        if (faceEdgeIds.has(e.id)) continue;
+        const otherP = model.vertices.get(e.v1 === vid ? e.v2 : e.v1)?.p;
+        if (otherP && pointOnSegmentStrict(capP, p, otherP, EPS).on) return null;
+      }
+    }
   }
 
   // Everything from here on mutates the model: verify the remaining prerequisites first.
@@ -415,6 +530,14 @@ function executeMixedPushPull(
         newEdgeIds.push(model.ensureEdgeBetween(vid, cap).id);
       }
     }
+  }
+
+  // Side faces whose edge has a wall at both ends are notched down to the cap edge.
+  for (const notch of notchEdges) {
+    const neighbor = model.faces.get(notch.faceId);
+    const aCap = capVid.get(notch.a);
+    const bCap = capVid.get(notch.b);
+    if (neighbor && aCap && bCap) notchFaceEdge(neighbor, notch.a, notch.b, aCap, bCap);
   }
 
   // 5. The original face is replaced by the new cap.

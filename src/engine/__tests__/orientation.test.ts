@@ -117,6 +117,46 @@ describe('Orientación de caras tras Empujar/Tirar', () => {
     expectOutward(model, 30);
   });
 
+  it.each([-0.3, 0.4])('empujar/tirar (%s) media tapa de un tronco con laterales inclinados no cambia su pendiente', (dist) => {
+    const model = new BRepModel();
+    const p = (x: number, y: number, z: number) => ({ x, y, z });
+    // Tronco: base 2x2 y tapa 1x2 (x = 0,5..1,5); los laterales izquierdo y derecho son inclinados.
+    const b0 = p(0, 0, 0), b1 = p(2, 0, 0), b2 = p(2, 2, 0), b3 = p(0, 2, 0);
+    const t0 = p(0.5, 0, 1), t1 = p(1.5, 0, 1), t2 = p(1.5, 2, 1), t3 = p(0.5, 2, 1);
+    model.importRawFaces(
+      [
+        [b0, b3, b2, b1],
+        [t0, t1, t2, t3],
+        [b0, b1, t1, t0],
+        [b2, b3, t3, t2],
+        [b3, b0, t0, t3],
+        [b1, b2, t2, t1],
+      ].map((points) => ({ points })),
+      { placeOnGround: false, softenCoplanar: false }
+    );
+    model.addEdge(p(1, 0, 1), p(1, 2, 1));
+    const left = Array.from(model.faces.values()).find(
+      (f) => f.normal.z > 0.99 && model.getFaceCentroid(f.id)!.x < 1
+    )!;
+    expect(left).toBeDefined();
+    const slopedNormal = Array.from(model.faces.values()).find((f) => f.normal.x < -0.5)!.normal;
+
+    executePushPull(model, left.id, dist);
+
+    // El lateral inclinado conserva su plano (x = z / 2): ningún vértice se sale de él.
+    const sloped = Array.from(model.faces.values()).filter(
+      (f) => dot3(f.normal, slopedNormal) > 0.999
+    );
+    expect(sloped.length).toBeGreaterThan(0);
+    for (const f of sloped) {
+      for (const id of f.outerLoop) {
+        const q = model.vertices.get(id)!.p;
+        expect(q.x).toBeCloseTo(q.z / 2, 6);
+      }
+    }
+    expectOutward(model, 3 + 0.5 * 2 * dist);
+  });
+
   it('una cara con hueco extruida da paredes interiores hacia el hueco', () => {
     const model = new BRepModel();
     rect(model, 0, 0, 4, 4);

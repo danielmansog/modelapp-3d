@@ -190,7 +190,9 @@ desaparecido al dividirse las caras.
 Al empujar/tirar una de las caras divididas de una superficie coplanar, los bordes compartidos con
 la cara vecina coplanar se quedan en su sitio y reciben una pared nueva; los demás bordes se mueven
 con la tapa. Así las caras laterales acompañan al desplazamiento (escalón limpio) en vez de
-duplicarse como paredes laterales sobrantes.
+duplicarse como paredes laterales sobrantes. Un borde cuya cara lateral no contiene la dirección
+del empuje (lateral inclinado, chaflán) también recibe su propia pared para no inclinar esa cara,
+y la cara lateral entre dos paredes se entalla hasta la tapa (`executeMixedPushPull`).
 
 ## Herramientas de sólidos
 
