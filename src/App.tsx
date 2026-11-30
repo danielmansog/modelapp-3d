@@ -859,6 +859,13 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Un <select> enfocado no es un campo de texto: Escape le quita el foco para
+      // que los atajos y la escritura al cuadro de medidas vuelvan a funcionar.
+      if (target?.tagName === 'SELECT' && e.key === 'Escape') {
+        target.blur();
+        return;
+      }
+
       if (inInput) return;
 
       if (e.key === 'Escape') {
@@ -950,8 +957,18 @@ export const App: React.FC = () => {
       else if (k === 'z') selectTool('zoom');
     };
 
+    // Tras elegir una opción, el <select> conservaría el foco y se tragaría los
+    // atajos y los números del cuadro de medidas: se suelta en cuanto cambia.
+    const releaseSelect = (e: Event) => {
+      if (e.target instanceof HTMLSelectElement) e.target.blur();
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('change', releaseSelect, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('change', releaseSelect, true);
+    };
   }, [
     handleCreateObject,
     handleDeleteSelected,
