@@ -9,6 +9,7 @@
     "dev": "concurrently -k \"vite\" \"node electron/dev-launcher.cjs\"",
     "build": "tsc -b && vite build",
     "start:electron": "vite build && electron .",
+    "prebuild:win": "npm version patch --no-git-tag-version",
     "build:win": "vite build && electron-builder --win",
     "test": "vitest run"
   },

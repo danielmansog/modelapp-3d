@@ -6,6 +6,10 @@ y los mensajes al usuario están en **español**; los identificadores de código
 
 > Mantén este archivo al día: si añades un módulo, una herramienta o cambias una invariante del
 > modelo, actualiza la sección correspondiente en el mismo cambio.
+>
+> `CLAUDE.md` y `AGENTS.md` (la misma guía para otros agentes) deben ser **idénticos**: cualquier
+> cambio en uno se copia tal cual al otro en el mismo commit. `npm test` falla si difieren
+> (`src/__tests__/agentsDoc.test.ts`).
 
 ## Flujo de trabajo: commit tras cada cambio (obligatorio)
 
@@ -25,16 +29,23 @@ Todo cambio en el proyecto (código, configuración, tests, documentación, icon
 6. Haz los commits directamente en `main` salvo que se indique lo contrario. No hagas `push` ni
    fusiones sin que se pida.
 
+**Versión del .exe:** cada `npm run build:win` sube antes la versión de parche (script
+`prebuild:win` → `npm version patch --no-git-tag-version`; p. ej. 1.0.0 → 1.0.1) en
+`package.json` y `package-lock.json`, y electron-builder la usa en el instalador y el .exe. Tras
+generar el ejecutable, confirma esos dos archivos con el mensaje `Versión X.Y.Z`. Para un salto
+menor o mayor, ejecuta antes `npm version minor --no-git-tag-version` (o `major`) y después
+`build:win` sumará el parche sobre ella. No cambies la versión a mano en otros sitios.
+
 ## Comandos
 
 | Tarea | Comando |
 |---|---|
 | Web en desarrollo (puerto 5173, strictPort) | `npm run dev:web` |
 | Electron + Vite en desarrollo | `npm run dev` |
-| Tests (Vitest, solo motor) | `npm test` |
+| Tests (Vitest: motor + sincronía CLAUDE.md/AGENTS.md) | `npm test` |
 | Comprobar tipos | `npx tsc --noEmit -p .` |
 | Build web | `npm run build` |
-| Instalador Windows (NSIS + portable en `release/`) | `npm run build:win` |
+| Instalador Windows (NSIS + portable en `release/`; sube la versión) | `npm run build:win` |
 
 La vista previa del navegador usa la configuración `web` de `.claude/launch.json`.
 El icono se genera con `python build/make_icon.py` (requiere Pillow): escribe `build/icon.png`,
@@ -76,7 +87,8 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
   groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
                      cuadro de selección y deducir objetos seleccionados
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer, groups y orientation (*.test.ts)
+  __tests__/         kernel, chamfer, groups, orientation y math (*.test.ts)
+src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
                      previsualización, capa de selección; caché por fingerprint
