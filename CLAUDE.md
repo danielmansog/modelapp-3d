@@ -199,7 +199,9 @@ y la cara lateral entre dos paredes se entalla hasta la tapa (`executeMixedPushP
 Comando **Herramientas de sólidos...** (menú Edición, clic derecho y Ctrl+K), disponible con dos o
 más objetos seleccionados (o uno seleccionado y otro bajo el clic derecho). Abre un diálogo donde
 se eligen el objeto principal y el cortador. Solo opera con objetos (`EntityGroup`) que sean
-sólidos cerrados: `isClosedSolid` comprueba que cada arista dirigida tenga su opuesta.
+sólidos cerrados: `isClosedSolid` comprueba que cada arista la compartan exactamente dos caras y
+que la superficie sea orientable. Las caras invertidas se aceptan: `orientSolidGroup` las orienta
+hacia fuera en la copia de trabajo (las cavidades interiores, hacia dentro) antes de operar.
 
 - **Unir**: envolvente exterior de todos los objetos elegidos; elimina las caras interiores y deja
   un solo objeto.
@@ -216,7 +218,8 @@ de sus triángulos (soporta objetos no convexos y cavidades), no con rayos. Los 
 se validan (superficie cerrada y volumen) antes de tocar el modelo real; después se importan con
 `importRawFaces`, se crean los objetos, se sueldan y se fusionan las caras coplanares. Si algo falla,
 el modelo se restaura desde el snapshot de seguridad y no se pierde nada. Al terminar se seleccionan
-los objetos resultado. Las operaciones no conservan curvas, guías ni el suavizado de las aristas de
+los objetos resultado. Las paredes que el cortador deja en un hueco muestran su material frontal hacia el hueco.
+Las operaciones no conservan curvas, guías ni el suavizado de las aristas de
 los objetos originales: el resultado es geometría B-Rep nueva.
 
 ## Herramientas interactivas

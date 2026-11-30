@@ -98,12 +98,17 @@ function polygonFromFace(model: BRepModel, face: Face): ResultPolygon | null {
   };
 }
 
+/**
+ * Invierte la geometría del polígono (normal y bucles) pero conserva los materiales en su
+ * lado: una cara del cortador que pasa a ser pared de un hueco debe mostrar su material
+ * frontal hacia el hueco, no el trasero.
+ */
 function reversePolygon(polygon: ResultPolygon): ResultPolygon {
   return {
     points: [...polygon.points].reverse(),
     holes: polygon.holes.map((hole) => [...hole].reverse()),
-    frontMaterial: polygon.backMaterial,
-    backMaterial: polygon.frontMaterial,
+    frontMaterial: polygon.frontMaterial,
+    backMaterial: polygon.backMaterial,
     normal: scale3(polygon.normal, -1),
   };
 }
@@ -200,8 +205,175 @@ export function groupSolidVolume(model: BRepModel, groupId: string): number {
   return volume;
 }
 
-/** Un objeto es un sólido cerrado si cada arista dirigida tiene exactamente su opuesta. */
+interface ShellAnalysis {
+  /** Cada arista la comparten exactamente dos caras y la superficie es orientable. */
+  closed: boolean;
+  /** Caras que hay que invertir para que todas las normales apunten hacia fuera. */
+  flips: Set<string>;
+  /** Volumen con las caras ya orientadas. */
+  volume: number;
+}
+
+/**
+ * Analiza la superficie de un objeto sin fiarse del sentido de sus caras: una cara invertida
+ * (por ejemplo, tras «Invertir caras») no impide que el objeto sea un sólido. Recorre las caras
+ * por sus aristas compartidas para orientarlas de forma coherente y, después, decide qué lado
+ * es el exterior de cada pieza cerrada (las cavidades interiores quedan mirando hacia dentro).
+ */
+function analyzeShell(model: BRepModel, groupId: string): ShellAnalysis {
+  const open: ShellAnalysis = { closed: false, flips: new Set(), volume: 0 };
+  const group = model.groups.get(groupId);
+  if (!group) return open;
+  const faces = group.faceIds
+    .map((id) => model.faces.get(id))
+    .filter((f): f is Face => !!f);
+  if (faces.length === 0) return open;
+
+  // Arista sin dirección → usos (cara y si la recorre de menor a mayor id de vértice).
+  const uses = new Map<string, { faceId: string; forward: boolean }[]>();
+  for (const face of faces) {
+    for (const loop of [face.outerLoop, ...face.holes]) {
+      for (let i = 0; i < loop.length; i++) {
+        const a = loop[i];
+        const b = loop[(i + 1) % loop.length];
+        if (a === b) return open;
+        const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+        let list = uses.get(key);
+        if (!list) uses.set(key, (list = []));
+        list.push({ faceId: face.id, forward: a < b });
+      }
+    }
+  }
+  const neighbours = new Map<string, { faceId: string; sameDirection: boolean }[]>();
+  for (const face of faces) neighbours.set(face.id, []);
+  for (const list of uses.values()) {
+    if (list.length !== 2 || list[0].faceId === list[1].faceId) return open;
+    const [u, w] = list;
+    const sameDirection = u.forward === w.forward;
+    neighbours.get(u.faceId)!.push({ faceId: w.faceId, sameDirection });
+    neighbours.get(w.faceId)!.push({ faceId: u.faceId, sameDirection });
+  }
+
+  // Orientación coherente por componentes: dos caras vecinas deben recorrer su arista común
+  // en sentidos opuestos.
+  const flipped = new Map<string, boolean>();
+  const components: string[][] = [];
+  for (const face of faces) {
+    if (flipped.has(face.id)) continue;
+    const component: string[] = [];
+    flipped.set(face.id, false);
+    const stack = [face.id];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      component.push(id);
+      for (const n of neighbours.get(id)!) {
+        const expected = flipped.get(id)! !== n.sameDirection;
+        const current = flipped.get(n.faceId);
+        if (current === undefined) {
+          flipped.set(n.faceId, expected);
+          stack.push(n.faceId);
+        } else if (current !== expected) {
+          return open; // superficie no orientable
+        }
+      }
+    }
+    components.push(component);
+  }
+
+  const orientedNormal = (face: Face) =>
+    flipped.get(face.id) ? scale3(face.normal, -1) : face.normal;
+  const componentVolume = (ids: string[]) => {
+    let volume = 0;
+    for (const id of ids) {
+      const face = model.faces.get(id)!;
+      const p = model.vertices.get(face.outerLoop[0])?.p;
+      if (!p) continue;
+      volume += (dot3(p, orientedNormal(face)) * model.computeFaceArea(id)) / 3;
+    }
+    return volume;
+  };
+
+  // Una pieza dentro de un número impar de piezas es una cavidad: su normal mira hacia dentro.
+  // Triángulos de cada pieza orientados según la normal ya corregida de su cara: así el ángulo
+  // sólido total vale ±4π dentro y 0 fuera, sea cual sea el sentido global de la pieza.
+  const componentTriangles = components.map((ids) => {
+    const triangles: [Vec3, Vec3, Vec3][] = [];
+    for (const id of ids) {
+      const face = model.faces.get(id)!;
+      const tri = triangulateFace(model, face);
+      if (!tri) continue;
+      const n = orientedNormal(face);
+      for (let i = 0; i + 2 < tri.indices.length; i += 3) {
+        const a = tri.positions[tri.indices[i]];
+        const b = tri.positions[tri.indices[i + 1]];
+        const c = tri.positions[tri.indices[i + 2]];
+        if (!a || !b || !c) continue;
+        triangles.push(dot3(cross3(sub3(b, a), sub3(c, a)), n) < 0 ? [a, c, b] : [a, b, c]);
+      }
+    }
+    return triangles;
+  });
+  const containedIn = (point: Vec3, triangles: [Vec3, Vec3, Vec3][]) => {
+    let angle = 0;
+    for (const [a, b, c] of triangles) angle += signedSolidAngle(point, a, b, c);
+    return Math.abs(angle) > 2 * Math.PI;
+  };
+
+  let total = 0;
+  components.forEach((ids, index) => {
+    let depth = 0;
+    if (components.length > 1) {
+      const probe = model.vertices.get(model.faces.get(ids[0])!.outerLoop[0])?.p;
+      if (probe) {
+        components.forEach((_, other) => {
+          if (other !== index && containedIn(probe, componentTriangles[other])) depth++;
+        });
+      }
+    }
+    let volume = componentVolume(ids);
+    const wantPositive = depth % 2 === 0;
+    if (volume > 0 !== wantPositive) {
+      for (const id of ids) flipped.set(id, !flipped.get(id));
+      volume = -volume;
+    }
+    total += volume;
+  });
+
+  const flips = new Set<string>();
+  for (const [id, flip] of flipped) if (flip) flips.add(id);
+  return { closed: true, flips, volume: total };
+}
+
+/**
+ * Un objeto es un sólido cerrado si cada arista la comparten exactamente dos caras, la
+ * superficie es orientable y encierra volumen. Las caras invertidas se aceptan: las
+ * operaciones las orientan antes de calcular (`orientSolidGroup`).
+ */
 export function isClosedSolid(model: BRepModel, groupId: string): boolean {
+  const shell = analyzeShell(model, groupId);
+  return shell.closed && shell.volume > EPS;
+}
+
+/**
+ * Invierte las caras de un objeto cerrado que miran hacia dentro. Intercambia también sus
+ * materiales para que cada lado conserve el aspecto que tenía. Devuelve cuántas ha invertido.
+ */
+export function orientSolidGroup(model: BRepModel, groupId: string): number {
+  const shell = analyzeShell(model, groupId);
+  if (!shell.closed) return 0;
+  for (const faceId of shell.flips) {
+    const face = model.faces.get(faceId);
+    if (!face) continue;
+    model.reverseFace(faceId);
+    const front = face.frontMaterial;
+    face.frontMaterial = face.backMaterial;
+    face.backMaterial = front;
+  }
+  return shell.flips.size;
+}
+
+/** Sólido cerrado con todas las caras ya orientadas hacia fuera (aristas dirigidas pareadas). */
+function isOrientedClosedSolid(model: BRepModel, groupId: string): boolean {
   const group = model.groups.get(groupId);
   if (!group || group.faceIds.length === 0) return false;
   const directed = new Set<string>();
@@ -386,6 +558,8 @@ export function executeSolidTools(model: BRepModel, request: SolidToolsRequest):
 
   // 1. Trabajar sobre una copia: intersecar las caras de los objetos implicados.
   const work = model.clone();
+  // Las caras invertidas no impiden operar: se orientan hacia fuera en la copia de trabajo.
+  for (const groupId of involvedIds) orientSolidGroup(work, groupId);
   const selectedFaces = new Set<string>();
   for (const groupId of involvedIds) {
     const group = work.groups.get(groupId);
@@ -764,7 +938,7 @@ function applyResultPieces(
 
     for (const groupId of groupIds) {
       if (!model.groups.has(groupId)) continue;
-      if (!isClosedSolid(model, groupId)) {
+      if (!isOrientedClosedSolid(model, groupId)) {
         throw new Error('el resultado no es un sólido cerrado');
       }
     }

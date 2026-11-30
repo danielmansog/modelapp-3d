@@ -5,6 +5,7 @@ import {
   executeSolidTools,
   groupSolidVolume,
   isClosedSolid,
+  orientSolidGroup,
   SolidOperation,
 } from '../solidTools';
 
@@ -300,6 +301,47 @@ describe('Herramientas de sólidos', () => {
     expect(model.groups.size).toBe(2);
     expect(model.faces.size).toBe(12);
     expect(groupSolidVolume(model, a.id)).toBeCloseTo(1, 6);
+  });
+
+  it('acepta un objeto con una cara invertida y lo orienta antes de restar', () => {
+    const { model, a, b } = overlapping();
+    model.reverseFace(model.groups.get(b.id)!.faceIds[2]);
+    expect(isClosedSolid(model, b.id)).toBe(true);
+
+    const res = run(model, 'subtract', a, b);
+    expect(res.ok).toBe(true);
+    expect(groupSolidVolume(model, res.resultGroupIds[0])).toBeCloseTo(26, 5);
+  });
+
+  it('las paredes del hueco al restar muestran el material frontal', () => {
+    const { model, a, b } = overlapping();
+    const front = model.faces.get(a.faceIds[0])!.frontMaterial;
+    const back = model.faces.get(a.faceIds[0])!.backMaterial;
+    const res = run(model, 'subtract', a, b);
+    expect(res.ok).toBe(true);
+    for (const id of model.groups.get(res.resultGroupIds[0])!.faceIds) {
+      const face = model.faces.get(id)!;
+      expect(face.frontMaterial).toBe(front);
+      expect(face.backMaterial).toBe(back);
+    }
+  });
+
+  it('orienta un objeto hueco: la cavidad interior mira hacia dentro', () => {
+    const model = new BRepModel();
+    const outer = addBoxFaces(model, 0, 4, 0, 4, 0, 4);
+    const inner = addBoxFaces(model, 1, 3, 1, 3, 1, 3);
+    for (const id of inner) model.reverseFace(id);
+    const selection = emptySelection();
+    for (const id of [...outer, ...inner]) selection.faces.add(id);
+    const group = model.createGroup(selection, 'Hueco')!;
+    expect(groupSolidVolume(model, group.id)).toBeCloseTo(56, 5);
+
+    // Desordenar la orientación de una cara exterior y otra de la cavidad.
+    model.reverseFace(outer[0]);
+    model.reverseFace(inner[0]);
+    expect(isClosedSolid(model, group.id)).toBe(true);
+    expect(orientSolidGroup(model, group.id)).toBe(2);
+    expect(groupSolidVolume(model, group.id)).toBeCloseTo(56, 5);
   });
 
   it('rechaza objetos que no son sólidos cerrados', () => {
