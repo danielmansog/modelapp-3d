@@ -89,8 +89,10 @@ src/engine/          núcleo sin dependencias de UI (testeable en Node)
                      envuelve automáticamente en un objeto (grupo)
   groups.ts          utilidades de selección de objetos: añadir/quitar grupo, expandir el
                      cuadro de selección y deducir objetos seleccionados
+  intersect.ts       intersección de caras (Intersect Faces): corta caras no coplanares, imprime
+                     contornos coplanares y divide las caras afectadas por contexto de objeto
   materials.ts       materiales integrados; presets.ts: escenas de plantilla
-  __tests__/         kernel, chamfer, groups, orientation, math y curves (*.test.ts)
+  __tests__/         kernel, chamfer, groups, orientation, math, curves e intersect (*.test.ts)
 src/__tests__/       agentsDoc.test.ts: comprueba que CLAUDE.md y AGENTS.md son idénticos
 src/viewport/
   ViewportManager.ts escena Three.js: mallas por material, aristas/perfiles, overlays de
@@ -156,6 +158,27 @@ Los objetos son `EntityGroup` con semántica de unidad. Comandos:
   la vuelve a soldar con el entorno; después deja todos sus elementos seleccionados.
 - **Importar** (Ctrl+I, menú Archivo o arrastrar y soltar): toda la geometría importada se crea
   siempre como un objeto con el nombre del archivo, aunque el modelo ya tuviera geometría.
+
+## Intersección de caras
+
+Comando **Intersecar caras** (menú Edición, clic derecho ▸ Intersecar caras y Ctrl+K). Reproduce
+el Intersect Faces de SketchUp: no recorta sólidos ni fusiona nada, solo añade aristas donde se
+cruzan las caras y divide las caras afectadas para poder borrar después los trozos sobrantes.
+
+- **Con la selección**: interseca entre sí las caras seleccionadas (incluye los objetos completos).
+  Necesita al menos dos caras.
+- **Con el contexto**: interseca las caras seleccionadas (o la cara sobre la que se hace clic
+  derecho) con el resto del modelo.
+- **Con el modelo**: interseca todas las caras entre sí.
+
+El comando del menú Edición y la paleta eligen automáticamente: selección con dos o más caras,
+contexto con una, modelo sin selección. `intersect.ts` trabaja por contextos de objeto: si dos
+caras pertenecen a objetos distintos, cada grupo recibe su propia copia de aristas y vértices, de
+modo que los objetos se siguen pudiendo mover por separado. También imprime contornos de caras
+coplanares solapadas (por ejemplo, una caja apoyada sobre otra). Las caras nuevas heredan normal
+y materiales, conservan la convención CCW/CW y se añaden a `EntityGroup.faceIds` junto con las
+aristas nuevas. Tras la operación se limpia la selección porque los ids originales pueden haber
+desaparecido al dividirse las caras.
 
 ## Herramientas interactivas
 

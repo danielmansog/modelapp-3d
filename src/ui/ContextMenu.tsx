@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { IntersectScope } from '../engine/intersect';
 
 export interface ContextMenuState {
   x: number;
@@ -14,10 +15,14 @@ interface ContextMenuProps {
   selectionCount: number;
   canCreateObject: boolean;
   canExplodeObject: boolean;
+  canIntersectFaces: boolean;
+  canIntersectSelection: boolean;
+  canIntersectContext: boolean;
   contextGroupId?: string;
   onClose: () => void;
   onCreateObject: () => void;
   onExplodeObject: (groupId?: string) => void;
+  onIntersectFaces: (scope?: IntersectScope) => void;
   onDelete: () => void;
   onReverseFace: () => void;
   onSelectConnected: () => void;
@@ -33,10 +38,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   selectionCount,
   canCreateObject,
   canExplodeObject,
+  canIntersectFaces,
+  canIntersectSelection,
+  canIntersectContext,
   contextGroupId,
   onClose,
   onCreateObject,
   onExplodeObject,
+  onIntersectFaces,
   onDelete,
   onReverseFace,
   onSelectConnected,
@@ -103,6 +112,43 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               Explotar objeto
             </button>
           )}
+          <div className="menu-sep" />
+        </>
+      )}
+      {canIntersectFaces && (
+        <>
+          <div className="context-submenu-wrap">
+            <button
+              type="button"
+              className="context-submenu-parent"
+              onClick={() => { onIntersectFaces(); onClose(); }}
+            >
+              <span>Intersecar caras</span>
+              <span className="context-submenu-arrow">▸</span>
+            </button>
+            <div className="context-submenu-panel">
+              <button
+                type="button"
+                disabled={!canIntersectSelection}
+                onClick={() => { onIntersectFaces('selection'); onClose(); }}
+              >
+                Con la selección
+              </button>
+              <button
+                type="button"
+                disabled={!canIntersectContext}
+                onClick={() => { onIntersectFaces('context'); onClose(); }}
+              >
+                Con el contexto
+              </button>
+              <button
+                type="button"
+                onClick={() => { onIntersectFaces('model'); onClose(); }}
+              >
+                Con el modelo
+              </button>
+            </div>
+          </div>
           <div className="menu-sep" />
         </>
       )}

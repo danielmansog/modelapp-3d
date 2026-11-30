@@ -10,6 +10,7 @@ interface TopMenuBarProps {
   canRedo: boolean;
   canCreateObject: boolean;
   canExplodeObject: boolean;
+  canIntersectFaces: boolean;
   isPerspective: boolean;
   styleState: ViewStyleState;
   onNew: () => void;
@@ -25,6 +26,7 @@ interface TopMenuBarProps {
   onDeleteSelected: () => void;
   onCreateObject: () => void;
   onExplodeObject: () => void;
+  onIntersectFaces: () => void;
   onReverseSelectedFaces: () => void;
   onToggleStyle: (patch: Partial<ViewStyleState>) => void;
   onSetFaceMode: (mode: FaceDisplayMode) => void;
@@ -43,6 +45,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   canRedo,
   canCreateObject,
   canExplodeObject,
+  canIntersectFaces,
   isPerspective,
   styleState,
   onNew,
@@ -58,6 +61,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onDeleteSelected,
   onCreateObject,
   onExplodeObject,
+  onIntersectFaces,
   onReverseSelectedFaces,
   onToggleStyle,
   onSetFaceMode,
@@ -171,6 +175,13 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                   onClick={() => act(onExplodeObject)}
                 >
                   <span>Explotar objeto</span><kbd>Ctrl+Shift+G</kbd>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canIntersectFaces}
+                  onClick={() => act(onIntersectFaces)}
+                >
+                  <span>Intersecar caras</span>
                 </button>
                 <div className="menu-sep" />
                 <button type="button" onClick={() => act(onReverseSelectedFaces)}>

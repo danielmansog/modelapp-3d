@@ -865,6 +865,51 @@ body,
   background: #DCEEFB;
 }
 
+.context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.context-menu button:disabled:hover {
+  background: transparent;
+}
+
+.context-submenu-wrap {
+  position: relative;
+}
+
+.context-submenu-parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.context-submenu-arrow {
+  color: #64748B;
+  font-size: 11px;
+  margin-left: 16px;
+}
+
+.context-submenu-panel {
+  display: none;
+  position: absolute;
+  left: calc(100% - 2px);
+  top: -5px;
+  min-width: 170px;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 4px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  padding: 4px;
+  flex-direction: column;
+  z-index: 160;
+}
+
+.context-submenu-wrap:hover .context-submenu-panel {
+  display: flex;
+}
+
 /* Drag & Drop Import Overlay */
 .drop-import-overlay {
   position: absolute;

@@ -254,6 +254,25 @@ export class BRepModel {
     return out;
   }
 
+  /** Objeto/grupo al que pertenece una arista, o `null` si es geometría suelta. */
+  getEdgeGroupId(edgeId: string): string | null {
+    for (const group of this.groups.values()) {
+      if (group.edgeIds.includes(edgeId)) return group.id;
+    }
+    return null;
+  }
+
+  private buildEdgeGroupMap(): Map<string, string | null> {
+    const map = new Map<string, string | null>();
+    for (const id of this.edges.keys()) map.set(id, null);
+    for (const group of this.groups.values()) {
+      for (const edgeId of group.edgeIds) {
+        if (map.has(edgeId)) map.set(edgeId, group.id);
+      }
+    }
+    return map;
+  }
+
   faceUsesEdge(face: Face, v1: string, v2: string): boolean {
     const checkLoop = (loop: string[]) => {
       for (let i = 0; i < loop.length; i++) {
@@ -299,12 +318,34 @@ export class BRepModel {
     const edge = this.edges.get(edgeId);
     if (!edge || edge.v1 === splitVId || edge.v2 === splitVId) return null;
 
-    const e1: Edge = { id: nextId('e'), v1: edge.v1, v2: splitVId, soft: edge.soft, smooth: edge.smooth };
-    const e2: Edge = { id: nextId('e'), v1: splitVId, v2: edge.v2, soft: edge.soft, smooth: edge.smooth };
+    const e1: Edge = {
+      id: nextId('e'),
+      v1: edge.v1,
+      v2: splitVId,
+      soft: edge.soft,
+      smooth: edge.smooth,
+      bevel: edge.bevel,
+    };
+    const e2: Edge = {
+      id: nextId('e'),
+      v1: splitVId,
+      v2: edge.v2,
+      soft: edge.soft,
+      smooth: edge.smooth,
+      bevel: edge.bevel,
+    };
 
     this.edges.delete(edgeId);
     this.edges.set(e1.id, e1);
     this.edges.set(e2.id, e2);
+
+    // Las aristas divididas siguen perteneciendo al mismo objeto que la original.
+    for (const group of this.groups.values()) {
+      if (!group.edgeIds.includes(edgeId)) continue;
+      group.edgeIds = group.edgeIds.filter((id) => id !== edgeId);
+      if (!group.edgeIds.includes(e1.id)) group.edgeIds.push(e1.id);
+      if (!group.edgeIds.includes(e2.id)) group.edgeIds.push(e2.id);
+    }
 
     // Insert splitVId into any face loops referencing (edge.v1 -> edge.v2) or (edge.v2 -> edge.v1)
     const insertIntoLoop = (loop: string[]): string[] => {
@@ -339,24 +380,35 @@ export class BRepModel {
   addEdge(
     p1: Vec3,
     p2: Vec3,
-    options: { autoFace?: boolean; soft?: boolean; smooth?: boolean } = {}
+    options: {
+      autoFace?: boolean;
+      soft?: boolean;
+      smooth?: boolean;
+      /** Contexto (objeto/grupo o `null` para geometría suelta) de los vértices y aristas nuevas. */
+      contextGroupId?: string | null;
+    } = {}
   ): Edge[] {
     if (equals3(p1, p2, EPS)) return [];
     const autoFace = options.autoFace !== false;
+    const contextGroupId = options.contextGroupId ?? null;
+    const edgeGroupMap = this.groups.size > 0 ? this.buildEdgeGroupMap() : null;
+    const edgeContext = (edgeId: string): string | null =>
+      edgeGroupMap ? (edgeGroupMap.get(edgeId) ?? null) : null;
 
-    const vStart = this.getOrCreateVertex(p1);
-    const vEnd = this.getOrCreateVertex(p2);
+    const vStart = this.getOrCreateVertex(p1, EPS, contextGroupId);
+    const vEnd = this.getOrCreateVertex(p2, EPS, contextGroupId);
     if (vStart.id === vEnd.id) return [];
 
     // 1. Check if vStart or vEnd lie strictly inside any existing edges -> split those edges
-    this.splitExistingEdgesAtVertex(vStart.id);
-    this.splitExistingEdgesAtVertex(vEnd.id);
+    this.splitExistingEdgesAtVertex(vStart.id, contextGroupId, edgeContext);
+    this.splitExistingEdgesAtVertex(vEnd.id, contextGroupId, edgeContext);
 
     // 2. Find intersections between segment (vStart, vEnd) and existing edges
     const existingEdgeIds = Array.from(this.edges.keys());
     for (const eId of existingEdgeIds) {
       const e = this.edges.get(eId);
       if (!e) continue;
+      if (edgeContext(eId) !== contextGroupId) continue;
       if (e.v1 === vStart.id || e.v2 === vStart.id || e.v1 === vEnd.id || e.v2 === vEnd.id) {
         continue;
       }
@@ -365,7 +417,7 @@ export class BRepModel {
       if (!ep1 || !ep2) continue;
       const hit = segmentSegmentIntersect3D(vStart.p, vEnd.p, ep1, ep2, EPS);
       if (hit) {
-        const hitV = this.getOrCreateVertex(hit.point);
+        const hitV = this.getOrCreateVertex(hit.point, EPS, contextGroupId);
         if (hitV.id !== e.v1 && hitV.id !== e.v2) {
           this.splitEdgeAtVertex(e.id, hitV.id);
         }
@@ -373,12 +425,14 @@ export class BRepModel {
     }
 
     // 3. Collect all existing vertices lying strictly on segment (vStart.p, vEnd.p)
+    const vertGroupMap = this.groups.size > 0 ? this.buildVertexGroupMap() : null;
     const segVerts: { id: string; t: number }[] = [
       { id: vStart.id, t: 0 },
       { id: vEnd.id, t: 1 },
     ];
     for (const v of this.vertices.values()) {
       if (v.id === vStart.id || v.id === vEnd.id) continue;
+      if (vertGroupMap && (vertGroupMap.get(v.id) ?? null) !== contextGroupId) continue;
       const check = pointOnSegmentStrict(v.p, vStart.p, vEnd.p, EPS);
       if (check.on) {
         segVerts.push({ id: v.id, t: check.t });
@@ -418,6 +472,15 @@ export class BRepModel {
       }
     }
 
+    if (contextGroupId) {
+      const group = this.groups.get(contextGroupId);
+      if (group) {
+        for (const e of createdOrTouched) {
+          if (!group.edgeIds.includes(e.id)) group.edgeIds.push(e.id);
+        }
+      }
+    }
+
     if (autoFace && createdOrTouched.length > 0) {
       this.updateFacesForEdges(createdOrTouched.map((e) => e.id));
     }
@@ -425,13 +488,18 @@ export class BRepModel {
     return createdOrTouched;
   }
 
-  private splitExistingEdgesAtVertex(vId: string): void {
+  private splitExistingEdgesAtVertex(
+    vId: string,
+    contextGroupId: string | null,
+    edgeContext: (edgeId: string) => string | null
+  ): void {
     const v = this.vertices.get(vId);
     if (!v) return;
     const edgeIds = Array.from(this.edges.keys());
     for (const eId of edgeIds) {
       const e = this.edges.get(eId);
       if (!e || e.v1 === vId || e.v2 === vId) continue;
+      if (edgeContext(eId) !== contextGroupId) continue;
       const p1 = this.vertices.get(e.v1)?.p;
       const p2 = this.vertices.get(e.v2)?.p;
       if (!p1 || !p2) continue;

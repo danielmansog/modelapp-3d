@@ -13,6 +13,7 @@ import { deleteSelection } from './engine/transforms';
 import { getSelectedCurves, setCurveSegments } from './engine/curves';
 import { exportGLBBase64, exportOBJ, exportSTL } from './engine/exporters';
 import { importObjectIntoModel } from './engine/importers';
+import { intersectFaces, IntersectScope } from './engine/intersect';
 import {
   addGroupToSelection,
   clearSelection,
@@ -533,6 +534,24 @@ export const App: React.FC = () => {
     );
   }, [handleModelMutated, refreshView]);
 
+  /** Caras de la selección actual, incluyendo las de los objetos seleccionados completos. */
+  const collectSelectedFaceIds = useCallback((): Set<string> => {
+    const model = modelRef.current;
+    const selection = selectionRef.current;
+    const faces = new Set<string>();
+    for (const faceId of selection.faces) {
+      if (model.faces.has(faceId)) faces.add(faceId);
+    }
+    for (const groupId of getSelectedGroupIds(model, selection)) {
+      const group = model.groups.get(groupId);
+      if (!group) continue;
+      for (const faceId of group.faceIds) {
+        if (model.faces.has(faceId)) faces.add(faceId);
+      }
+    }
+    return faces;
+  }, []);
+
   const handleSetCurveSegments = useCallback(
     (segments: number) => {
       const selection = selectionRef.current;
@@ -624,6 +643,48 @@ export const App: React.FC = () => {
       );
     },
     [handleModelMutated, refreshView]
+  );
+
+  const handleIntersectFaces = useCallback(
+    (requestedScope?: IntersectScope, extraFaceId?: string) => {
+      const model = modelRef.current;
+      const selectedFaces = collectSelectedFaceIds();
+      if (extraFaceId && model.faces.has(extraFaceId)) selectedFaces.add(extraFaceId);
+      const scope: IntersectScope =
+        requestedScope ??
+        (selectedFaces.size >= 2 ? 'selection' : selectedFaces.size === 1 ? 'context' : 'model');
+
+      if (model.faces.size < 2) {
+        setStatusText('Se necesitan al menos dos caras para intersecar.');
+        return;
+      }
+      if (scope === 'selection' && selectedFaces.size < 2) {
+        setStatusText('Selecciona al menos dos caras (o dos objetos) para intersecar la selección.');
+        return;
+      }
+      if (scope === 'context' && selectedFaces.size === 0) {
+        setStatusText('Selecciona una o más caras para intersecarlas con el resto del modelo.');
+        return;
+      }
+
+      const result = intersectFaces(model, { scope, selectedFaces });
+      if (result.createdEdges === 0 && result.createdFaces === 0 && result.splitFaces === 0) {
+        setStatusText('No se han encontrado intersecciones nuevas entre las caras.');
+        return;
+      }
+
+      // Las caras y aristas originales pueden haber cambiado de id al dividirse.
+      clearSelection(selectionRef.current);
+      handleModelMutated(true);
+      refreshView();
+      const scopeLabel =
+        scope === 'selection' ? 'selección' : scope === 'context' ? 'contexto' : 'modelo';
+      setStatusText(
+        `Intersecar caras (${scopeLabel}): ${result.createdEdges} aristas y ${result.createdFaces} caras nuevas` +
+          (result.splitFaces > 0 ? `; ${result.splitFaces} caras divididas.` : '.')
+      );
+    },
+    [collectSelectedFaceIds, handleModelMutated, refreshView]
   );
 
   const handleReverseSelectedFaces = useCallback(() => {
@@ -846,11 +907,13 @@ export const App: React.FC = () => {
       else if (actionId === 'importObject') handleImport();
       else if (actionId === 'createObject') handleCreateObject();
       else if (actionId === 'explodeObject') handleExplodeObject();
+      else if (actionId === 'intersectFaces') handleIntersectFaces();
     },
     [
       handleCreateObject,
       handleExplodeObject,
       handleImport,
+      handleIntersectFaces,
       handleRedo,
       handleUndo,
       handleUpdateStyle,
@@ -869,6 +932,8 @@ export const App: React.FC = () => {
     selectionRef.current.guides.size +
     (selectionRef.current.dimensions?.size ?? 0);
   const selectedGroupIds = getSelectedGroupIds(modelRef.current, selectionRef.current);
+  const selectedFaceIdsForIntersect = collectSelectedFaceIds();
+  const canIntersectFaces = modelRef.current.faces.size >= 2;
   const contextGroupId = contextMenu
     ? modelRef.current.getGroupForEntity({
         edgeId: contextMenu.edgeId,
@@ -887,6 +952,7 @@ export const App: React.FC = () => {
         canRedo={redoStackRef.current.length > 0}
         canCreateObject={selectedElementCount > 0}
         canExplodeObject={selectedGroupIds.size > 0}
+        canIntersectFaces={canIntersectFaces}
         isPerspective={isPerspective}
         styleState={styleState}
         onNew={handleNew}
@@ -902,6 +968,7 @@ export const App: React.FC = () => {
         onDeleteSelected={handleDeleteSelected}
         onCreateObject={handleCreateObject}
         onExplodeObject={() => handleExplodeObject()}
+        onIntersectFaces={() => handleIntersectFaces()}
         onReverseSelectedFaces={handleReverseSelectedFaces}
         onToggleStyle={handleUpdateStyle}
         onSetFaceMode={(mode: FaceDisplayMode) => handleUpdateStyle({ faceMode: mode })}
@@ -1055,9 +1122,13 @@ export const App: React.FC = () => {
         selectionCount={selectedElementCount}
         canCreateObject={selectedElementCount > 0}
         canExplodeObject={selectedGroupIds.size > 0}
+        canIntersectFaces={canIntersectFaces}
+        canIntersectSelection={selectedFaceIdsForIntersect.size >= 2}
+        canIntersectContext={selectedFaceIdsForIntersect.size >= 1 || Boolean(contextMenu?.faceId)}
         contextGroupId={contextGroupId}
         onCreateObject={handleCreateObject}
         onExplodeObject={(groupId) => handleExplodeObject(groupId)}
+        onIntersectFaces={(scope) => handleIntersectFaces(scope, contextMenu?.faceId)}
         onClose={() => setContextMenu(null)}
         onDelete={() => {
           const sel = selectionRef.current;
