@@ -9,6 +9,7 @@ import {
   Vec3,
   ViewStyleState,
 } from '../../engine/types';
+import type { JointSettings } from '../../engine/joints';
 import { ViewportManager, OverlayState } from '../ViewportManager';
 import { add3, closestRayToSegment, dot3, normalize3, scale3, viewAlignedAxisNormal } from '../../engine/math';
 import { clearSelection } from '../../engine/groups';
@@ -67,6 +68,8 @@ export interface ToolCallbacks {
   onInferenceTooltip: (info: { x: number; y: number; label: string; color: string } | null) => void;
   onMarqueeChange: (rect: MarqueeRect | null) => void;
   onMaterialPicked: (matId: string) => void;
+  /** La herramienta Unión ha cambiado sus medidas (p. ej. desde el VCB). */
+  onJointSettingsChanged: (settings: JointSettings) => void;
   onToolRequest: (toolId: ToolId) => void;
   onContextMenu: (info: {
     x: number;

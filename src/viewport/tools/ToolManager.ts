@@ -42,6 +42,8 @@ import {
 import { ChamferTool } from './ChamferTool';
 import { RevolveTool } from './RevolveTool';
 import { CutTool } from './CutTool';
+import { JointTool } from './JointTool';
+import type { JointSettings } from '../../engine/joints';
 import { getToolCursor } from '../../ui/toolCursors';
 
 export class ToolManager {
@@ -96,6 +98,7 @@ export class ToolManager {
       new ChamferTool('round'),
       new RevolveTool(),
       new CutTool(),
+      new JointTool(),
     ];
     for (const t of list) this.tools.set(t.id, t);
 
@@ -152,6 +155,21 @@ export class ToolManager {
     this.ctx.activeMaterialId = matId;
   }
 
+  /** Actualiza las medidas de la herramienta Unión y refresca su previsualización. */
+  setJointSettings(settings: JointSettings): void {
+    const joint = this.tools.get('joint') as JointTool | undefined;
+    if (!joint) return;
+    joint.setSettings(settings);
+    if (this.activeTool.id === 'joint') this.repeatLastPointerMove();
+  }
+
+  private repeatLastPointerMove(): void {
+    const e = this.lastPointerMove;
+    if (!e) return;
+    const { ndcX, ndcY } = this.getNDC(e);
+    this.activeTool.onPointerMove(this.ctx, e, this.computeInference(ndcX, ndcY), ndcX, ndcY);
+  }
+
   setStyle(style: ViewStyleState): void {
     this.ctx.style = { ...style };
     this.ctx.refreshModelView();
@@ -178,11 +196,7 @@ export class ToolManager {
       this.ctx.callbacks.onStatusChange(this.activeTool.defaultStatus);
     }
     // Repetir el último movimiento para que la previsualización refleje el bloqueo sin mover el ratón.
-    const e = this.lastPointerMove;
-    if (e) {
-      const { ndcX, ndcY } = this.getNDC(e);
-      this.activeTool.onPointerMove(this.ctx, e, this.computeInference(ndcX, ndcY), ndcX, ndcY);
-    }
+    this.repeatLastPointerMove();
   }
 
   /** Llamar antes de que deshacer/rehacer sustituya el modelo. */

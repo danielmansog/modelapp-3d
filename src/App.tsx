@@ -16,6 +16,7 @@ import { importObjectIntoModel } from './engine/importers';
 import { intersectFaces, IntersectScope } from './engine/intersect';
 import { executeSolidTools } from './engine/solidTools';
 import type { SolidOperation } from './engine/solidTools';
+import { DEFAULT_JOINT_SETTINGS, JointSettings } from './engine/joints';
 import {
   addGroupToSelection,
   clearSelection,
@@ -96,6 +97,34 @@ export const App: React.FC = () => {
   const [units, setUnits] = useState<UnitType>('m');
   const unitsRef = useRef<UnitType>('m');
   unitsRef.current = units;
+
+  const [jointSettings, setJointSettingsState] = useState<JointSettings>(() => {
+    try {
+      const raw = localStorage.getItem('modelapp.jointSettings');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<JointSettings>;
+        const type = parsed.type;
+        const validType =
+          type === 'loosePin' || type === 'dowel' || type === 'rect' || type === 'dovetail';
+        const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+        if (
+          validType &&
+          positive(parsed.size) &&
+          positive(parsed.depth) &&
+          positive(parsed.clearance) &&
+          positive(parsed.chamfer) &&
+          positive(parsed.segments)
+        ) {
+          return { ...DEFAULT_JOINT_SETTINGS, ...parsed, type };
+        }
+      }
+    } catch {
+      // localStorage puede no estar disponible (modo privado, SSR…).
+    }
+    return { ...DEFAULT_JOINT_SETTINGS };
+  });
+  const jointSettingsRef = useRef(jointSettings);
+  jointSettingsRef.current = jointSettings;
 
   const [styleState, setStyleState] = useState<ViewStyleState>(DEFAULT_STYLE);
   const [isPerspective, setIsPerspective] = useState(true);
@@ -194,6 +223,14 @@ export const App: React.FC = () => {
           tm.setActiveMaterial(matId);
           setStatusText('Material capturado con cuentagotas');
         },
+        onJointSettingsChanged: (settings) => {
+          setJointSettingsState(settings);
+          try {
+            localStorage.setItem('modelapp.jointSettings', JSON.stringify(settings));
+          } catch {
+            // Sin persistencia disponible.
+          }
+        },
         onToolRequest: (toolId) => {
           tm.setTool(toolId);
           setActiveTool(toolId);
@@ -202,6 +239,7 @@ export const App: React.FC = () => {
       }
     );
     toolManagerRef.current = tm;
+    tm.setJointSettings(jointSettingsRef.current);
     vp.rebuildModel(modelRef.current, selectionRef.current, DEFAULT_STYLE);
 
     const onResize = () => vp.resize();
@@ -786,6 +824,16 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleJointSettingsChange = useCallback((settings: JointSettings) => {
+    setJointSettingsState(settings);
+    try {
+      localStorage.setItem('modelapp.jointSettings', JSON.stringify(settings));
+    } catch {
+      // Sin persistencia disponible.
+    }
+    toolManagerRef.current?.setJointSettings(settings);
+  }, []);
+
   const handleSetView = useCallback((view: StandardView) => {
     const bbox = modelRef.current.getBoundingBox();
     viewportRef.current?.cameraController.setStandardView(view, bbox);
@@ -1043,6 +1091,7 @@ export const App: React.FC = () => {
   if (contextGroupId) solidToolCandidateIds.add(contextGroupId);
   const canOpenSolidTools = solidToolCandidateIds.size >= 2;
   const canCutPlane = selectedGroupIds.size > 0 || Boolean(contextGroupId);
+  const canCreateJoint = selectedGroupIds.size > 0 || Boolean(contextGroupId);
   const solidDialogGroups: SolidGroupOption[] = solidDialog
     ? solidDialog.groupIds
         .map((id) => modelRef.current.groups.get(id))
@@ -1167,6 +1216,9 @@ export const App: React.FC = () => {
           onCreateObject={handleCreateObject}
           onExplodeObject={() => handleExplodeObject()}
           onSetCurveSegments={handleSetCurveSegments}
+          jointActive={activeTool === 'joint'}
+          jointSettings={jointSettings}
+          onJointSettingsChange={handleJointSettingsChange}
         />
 
         {tooltip && tooltip.label && (
@@ -1236,12 +1288,14 @@ export const App: React.FC = () => {
         canIntersectContext={selectedFaceIdsForIntersect.size >= 1 || Boolean(contextMenu?.faceId)}
         canOpenSolidTools={canOpenSolidTools}
         canCutPlane={canCutPlane}
+        canCreateJoint={canCreateJoint}
         contextGroupId={contextGroupId}
         onCreateObject={handleCreateObject}
         onExplodeObject={(groupId) => handleExplodeObject(groupId)}
         onIntersectFaces={(scope) => handleIntersectFaces(scope, contextMenu?.faceId)}
         onOpenSolidTools={() => handleOpenSolidTools(contextGroupId)}
         onCutPlane={() => selectTool('cut')}
+        onCreateJoint={() => selectTool('joint')}
         onClose={() => setContextMenu(null)}
         onDelete={() => {
           const sel = selectionRef.current;

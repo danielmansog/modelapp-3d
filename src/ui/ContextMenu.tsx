@@ -20,6 +20,7 @@ interface ContextMenuProps {
   canIntersectContext: boolean;
   canOpenSolidTools: boolean;
   canCutPlane: boolean;
+  canCreateJoint: boolean;
   contextGroupId?: string;
   onClose: () => void;
   onCreateObject: () => void;
@@ -27,6 +28,7 @@ interface ContextMenuProps {
   onIntersectFaces: (scope?: IntersectScope) => void;
   onOpenSolidTools: () => void;
   onCutPlane: () => void;
+  onCreateJoint: () => void;
   onDelete: () => void;
   onReverseFace: () => void;
   onSelectConnected: () => void;
@@ -47,6 +49,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   canIntersectContext,
   canOpenSolidTools,
   canCutPlane,
+  canCreateJoint,
   contextGroupId,
   onClose,
   onCreateObject,
@@ -54,6 +57,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onIntersectFaces,
   onOpenSolidTools,
   onCutPlane,
+  onCreateJoint,
   onDelete,
   onReverseFace,
   onSelectConnected,
@@ -165,6 +169,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           <button type="button" onClick={() => { onCutPlane(); onClose(); }}>
             Cortar por plano...
           </button>
+          {canCreateJoint && (
+            <button type="button" onClick={() => { onCreateJoint(); onClose(); }}>
+              Unión entre piezas...
+            </button>
+          )}
           <div className="menu-sep" />
         </>
       )}

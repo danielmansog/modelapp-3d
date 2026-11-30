@@ -272,6 +272,29 @@ Los umbrales de volumen y área de las booleanas (`solidTools.ts`, `intersect.ts
 `model.weldAndCleanup`) son deliberadamente pequeños (`EPS³`, `1e-12` m²) para admitir piezas de
 impresión de pocos milímetros; un cubo de 20 mm no debe rechazarse por su volumen.
 
+### Herramienta Unión
+
+**Unión entre piezas** (`joint`, barra «Más herramientas», clic derecho y Ctrl+K) sigue el flujo:
+1. Clic en una cara de la pieza A.
+2. Clic en la cara enfrentada de B; se valida con `findJointContact` y cualquier problema se
+   explica en la barra de estado.
+3. Clic en el punto del encaje sobre A, con las inferencias habituales; el punto se proyecta
+   sobre B a lo largo de la normal.
+4. Movimiento del ratón para girar el encaje alrededor de la normal (Mayús ajusta a 15°) o
+   flechas para alinearlo con X/Y/Z. Enter o clic aplica como un único paso de deshacer.
+
+La vista previa dibuja en discontinuo las aristas del macho (azul), la hembra (rojo) y, en la
+clavija suelta, el agujero de A y la clavija (naranja). El panel **Unión entre piezas** de
+`RightPanels` edita tipo, tamaño, profundidad, holgura por lado, chaflán y segmentos; los valores
+se guardan en `localStorage` (`modelapp.jointSettings`) con try/catch. El VCB acepta
+`tamaño;profundidad` (por ejemplo `8;10`) con las unidades del modelo. Al terminar se seleccionan
+los objetos resultado y la herramienta queda lista para otra unión con las mismas medidas.
+
+Rendimiento medido en el motor: una malla cerrada de 1.200 triángulos se corta por plano en
+~0,4 s y una de 4.800 triángulos en ~8 s; las booleanas con mallas muy teseladas (decenas de
+miles de triángulos) pueden tardar minutos, así que conviene simplificar o agrupar por zonas antes
+de cortar o unir.
+
 ## Herramientas interactivas
 
 Cada herramienta implementa `ModelingTool` (`tools/ToolContext.ts`): `onPointerDown/Move/Up`,
@@ -307,7 +330,8 @@ aceptan `Ns` en el VCB, p. ej. `48s`, para el número de lados/segmentos),
 `ChamferTool.ts` (chaflán `'chamfer'` y redondeo `'fillet'`), `RevolveTool.ts` (revolución
 `'revolve'`: cara de perfil, eje por dos puntos o arista y ángulo), `CutTool.ts` (cortar por
 plano: normal de la cara o flechas, punto con el clic, desplazamiento y separación por VCB),
-`ToolManager.ts` (registro y eventos).
+`JointTool.ts` (unión: caras enfrentadas, punto y orientación, panel de medidas), `ToolManager.ts`
+(registro y eventos).
 
 **Añadir una herramienta** — tocar todos estos puntos:
 1. `ToolId` en `engine/types.ts`.

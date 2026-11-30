@@ -71,6 +71,25 @@ export interface JointOptions {
   angle?: number;
 }
 
+/** Parámetros editables desde el panel de la herramienta Unión. */
+export interface JointSettings {
+  type: JointType;
+  size: number;
+  depth: number;
+  clearance: number;
+  chamfer: number;
+  segments: number;
+}
+
+export const DEFAULT_JOINT_SETTINGS: JointSettings = {
+  type: 'dowel',
+  size: 0.008,
+  depth: 0.01,
+  clearance: DEFAULT_JOINT_CLEARANCE,
+  chamfer: DEFAULT_JOINT_CHAMFER,
+  segments: DEFAULT_JOINT_SEGMENTS,
+};
+
 export interface JointGeometry {
   /** Sólido del macho (espiga o clavija), como polígonos de sus caras. */
   male: Vec3[][];

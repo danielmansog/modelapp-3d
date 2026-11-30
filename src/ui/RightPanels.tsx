@@ -11,6 +11,11 @@ import {
 } from '../engine/types';
 import { formatArea, formatLength } from '../engine/math';
 import { MAX_CURVE_SEGMENTS, getSelectedCurves, minCurveSegments } from '../engine/curves';
+import {
+  JOINT_TYPE_LABELS,
+  JointSettings,
+  JointType,
+} from '../engine/joints';
 
 export type RightPanelTab = 'materials' | 'info' | 'styles' | 'views' | 'help' | null;
 
@@ -34,6 +39,9 @@ interface RightPanelsProps {
   onExplodeObject: () => void;
   /** Cambia el número de segmentos de las curvas (círculos, polígonos, arcos) seleccionadas. */
   onSetCurveSegments: (segments: number) => void;
+  jointActive: boolean;
+  jointSettings: JointSettings;
+  onJointSettingsChange: (settings: JointSettings) => void;
 }
 
 /** Campo numérico para cambiar los segmentos; aplica con Enter o con el botón. */
@@ -73,6 +81,57 @@ const SegmentsField: React.FC<{ value: number | null; min: number; onApply: (n: 
   );
 };
 
+/** Campo numérico del panel de unión: edita en mm (o número de segmentos) y aplica al confirmar. */
+const JointNumberField: React.FC<{
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  min: number;
+  step: number;
+  /** 1000 para longitudes en metros mostradas en mm; 1 para número de segmentos. */
+  displayScale: number;
+  integer?: boolean;
+}> = ({ label, value, onChange, min, step, displayScale, integer = false }) => {
+  const toText = (v: number) => String(Math.round(v * displayScale * 1000) / 1000);
+  const [text, setText] = useState(toText(value));
+  useEffect(() => setText(toText(value)), [value, displayScale]);
+  const apply = () => {
+    const n = parseFloat(text.replace(',', '.'));
+    if (!Number.isFinite(n)) {
+      setText(toText(value));
+      return;
+    }
+    const next = integer ? Math.round(n) : n / displayScale;
+    if (next < min) {
+      setText(toText(value));
+      return;
+    }
+    onChange(next);
+    setText(toText(next));
+  };
+  return (
+    <div className="joint-field">
+      <label>{label}</label>
+      <input
+        type="number"
+        min={min * displayScale}
+        step={step}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={apply}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            apply();
+            (e.target as HTMLInputElement).blur();
+          }
+          if (e.key === 'Escape') setText(toText(value));
+        }}
+      />
+    </div>
+  );
+};
+
 export const RightPanels: React.FC<RightPanelsProps> = ({
   activeTab,
   onChangeTab,
@@ -92,6 +151,9 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onCreateObject,
   onExplodeObject,
   onSetCurveSegments,
+  jointActive,
+  jointSettings,
+  onJointSettingsChange,
 }) => {
   const [matCategory, setMatCategory] = useState<string>('Todos');
   const [customHex, setCustomHex] = useState('#3B82F6');
@@ -195,6 +257,79 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
   return (
     <div className="right-dock-wrap">
+      {jointActive && (
+        <aside className="right-tray joint-panel">
+          <div className="tray-header">
+            <span>Unión entre piezas</span>
+          </div>
+          <div className="tray-body">
+            <div className="tray-sublabel">Tipo de encaje</div>
+            <select
+              className="tray-select"
+              value={jointSettings.type}
+              onChange={(e) =>
+                onJointSettingsChange({
+                  ...jointSettings,
+                  type: e.target.value as JointType,
+                })
+              }
+            >
+              {(Object.keys(JOINT_TYPE_LABELS) as JointType[]).map((type) => (
+                <option key={type} value={type}>
+                  {JOINT_TYPE_LABELS[type]}
+                </option>
+              ))}
+            </select>
+            <JointNumberField
+              label="Tamaño (mm)"
+              value={jointSettings.size}
+              min={0.001}
+              step={0.5}
+              displayScale={1000}
+              onChange={(size) => onJointSettingsChange({ ...jointSettings, size })}
+            />
+            <JointNumberField
+              label="Profundidad (mm)"
+              value={jointSettings.depth}
+              min={0.001}
+              step={0.5}
+              displayScale={1000}
+              onChange={(depth) => onJointSettingsChange({ ...jointSettings, depth })}
+            />
+            <JointNumberField
+              label="Holgura por lado (mm)"
+              value={jointSettings.clearance}
+              min={0}
+              step={0.05}
+              displayScale={1000}
+              onChange={(clearance) =>
+                onJointSettingsChange({ ...jointSettings, clearance })
+              }
+            />
+            <JointNumberField
+              label="Chaflán de entrada (mm)"
+              value={jointSettings.chamfer}
+              min={0}
+              step={0.1}
+              displayScale={1000}
+              onChange={(chamfer) => onJointSettingsChange({ ...jointSettings, chamfer })}
+            />
+            <JointNumberField
+              label="Segmentos"
+              value={jointSettings.segments}
+              min={3}
+              step={1}
+              displayScale={1}
+              integer
+              onChange={(segments) => onJointSettingsChange({ ...jointSettings, segments })}
+            />
+            <div className="joint-hint">
+              Clic en la cara A, clic en la cara enfrentada de B, punto del encaje y Enter o clic
+              para aplicar. Las flechas alinean la orientación con X/Y/Z.
+            </div>
+          </div>
+        </aside>
+      )}
       {activeTab && (
         <aside className="right-tray">
           <div className="tray-header">
