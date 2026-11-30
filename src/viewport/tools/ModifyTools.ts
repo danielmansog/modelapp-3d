@@ -39,6 +39,7 @@ import {
   pickFaceAtNDC,
   pickGuideNearScreen,
   resolveRotationAxis,
+  worldAxisColor,
 } from './ToolContext';
 
 export class EraserTool implements ModelingTool {
@@ -596,6 +597,7 @@ export class RotateTool implements ModelingTool {
       radius: 1.4,
       startDir: this.startDir || undefined,
       currentDir,
+      color: worldAxisColor(normal) || undefined,
     };
     ctx.setOverlay(ov);
   }

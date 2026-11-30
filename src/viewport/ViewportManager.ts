@@ -23,7 +23,7 @@ export interface OverlayState {
   previewColor: string;
   hoveredFaceId: string | null;
   hoveredEdgeId: string | null;
-  protractorRing?: { origin: Vec3; normal: Vec3; radius: number; startDir?: Vec3; currentDir?: Vec3 } | null;
+  protractorRing?: { origin: Vec3; normal: Vec3; radius: number; startDir?: Vec3; currentDir?: Vec3; color?: string } | null;
   scaleBox?: { min: Vec3; max: Vec3; handles: Vec3[]; hoveredHandleIdx: number } | null;
 }
 
@@ -684,7 +684,7 @@ export class ViewportManager {
 
     // Protractor ring for Rotate / Protractor tool
     if (overlay.protractorRing) {
-      const { origin, normal, radius, startDir, currentDir } = overlay.protractorRing;
+      const { origin, normal, radius, startDir, currentDir, color } = overlay.protractorRing;
       const { u, v } = planeBasis(normal);
       const ringPts: THREE.Vector3[] = [];
       const steps = 48;
@@ -694,7 +694,7 @@ export class ViewportManager {
         ringPts.push(new THREE.Vector3(p.x, p.y, p.z));
       }
       const geo = new THREE.BufferGeometry().setFromPoints(ringPts);
-      const mat = new THREE.LineBasicMaterial({ color: '#2563EB', depthTest: false });
+      const mat = new THREE.LineBasicMaterial({ color: color || '#2563EB', depthTest: false });
       const ring = new THREE.Line(geo, mat);
       ring.renderOrder = 10;
       this.overlayGroup.add(ring);

@@ -31,6 +31,18 @@ export function resolveRotationAxis(ctx: ToolContext, inf: InferenceResult): Vec
   return viewAlignedAxisNormal(ctx.viewport.cameraController.rayFromNDC(0, 0).dir);
 }
 
+/**
+ * Color del eje del mundo al que está alineada una dirección (la normal del plano de
+ * giro), o null si el plano no coincide con ninguno de los ejes rojo, verde o azul.
+ */
+export function worldAxisColor(dir: Vec3): string | null {
+  const d = normalize3(dir);
+  if (Math.abs(d.x) > 0.999) return '#DC2626';
+  if (Math.abs(d.y) > 0.999) return '#16A34A';
+  if (Math.abs(d.z) > 0.999) return '#2563EB';
+  return null;
+}
+
 export interface MarqueeRect {
   x1: number;
   y1: number;
